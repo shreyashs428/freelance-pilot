@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
-import { Kanban, type KanbanMove } from '@/components/kanban'
+import { Kanban, movedPositions, type KanbanMove } from '@/components/kanban'
 import { Button, Skeleton } from '@/components/ui'
 import { STATUS_META } from '@/lib/constants'
 import { formatDuration } from '@/lib/format'
@@ -21,15 +21,15 @@ export function TaskBoard({ tasks, filters, loading }: { tasks: Task[]; filters:
   const onMove = ({ item, from, to, next }: KanbanMove<Task, TaskStatus>) => {
     const byId = new Map(tasks.map((t) => [t.id, t]))
     const now = new Date().toISOString()
+    const changed = movedPositions(next, to, item.id, (id) => byId.get(id)?.position ?? 0)
     const nextTasks: Task[] = TASK_STATUSES.flatMap((status) =>
-      (next[status] ?? []).map((id, position) => {
+      (next[status] ?? []).map((id) => {
         const t = byId.get(id)!
         const completedAt = status === 'done' ? (t.completedAt ?? now) : null
-        return { ...t, status, position, completedAt }
+        return { ...t, status, position: changed.get(id) ?? t.position, completedAt }
       }),
     )
-    const affected = new Set<TaskStatus>([from, to])
-    const items = nextTasks.filter((t) => affected.has(t.status)).map((t) => ({ id: t.id, status: t.status, position: t.position }))
+    const items = [...changed].map(([id, position]) => ({ id, status: to, position }))
     reorder.mutate(
       { items, next: nextTasks },
       {

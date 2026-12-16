@@ -29,6 +29,8 @@ import { ProposalDialog } from './proposal-dialog'
 import { TemplateDialog } from '@/features/templates/template-dialog'
 import { ProspectFormDialog } from './prospect-form-dialog'
 import { StageStepper } from './stage-stepper'
+import { LoadError } from '@/components/load-error'
+import { isNotFound } from '@/lib/api'
 
 function ScheduleFollowUp({ prospectId }: { prospectId: string }) {
   const [open, setOpen] = useState(false)
@@ -181,7 +183,13 @@ export default function ProspectDetailPage() {
         </div>
       </Page>
     )
-  if (prospect.isError || !p)
+  if (!p && prospect.isError && !isNotFound(prospect.error))
+    return (
+      <Page title="Prospect">
+        <LoadError what="this prospect" error={prospect.error} onRetry={() => prospect.refetch()} />
+      </Page>
+    )
+  if (!p || isNotFound(prospect.error))
     return (
       <Page title="Prospect not found">
         <EmptyState

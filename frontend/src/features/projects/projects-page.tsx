@@ -8,6 +8,7 @@ import { useUiStore } from '@/stores/ui'
 import type { ProjectStatus } from '@/types'
 import { useProjects } from './hooks'
 import { ProjectCard } from './project-card'
+import { LoadError } from '@/components/load-error'
 
 type Filter = 'all' | ProjectStatus
 
@@ -45,6 +46,8 @@ export default function ProjectsPage() {
             <Skeleton key={i} className="h-56 rounded-xl" />
           ))}
         </div>
+      ) : projects.isError && !projects.data ? (
+        <LoadError what="your projects" error={projects.error} onRetry={() => projects.refetch()} />
       ) : list.length === 0 ? (
         <Card>
           <EmptyState

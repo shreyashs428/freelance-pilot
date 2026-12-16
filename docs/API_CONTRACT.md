@@ -653,3 +653,12 @@ AccountExport {
 - Sync: `POST /v1/rag/reindex` rebuilds in place and keeps the existing index when fetching the corpus fails (it used to be emptied first); a change notification that arrives while a sync runs is synced right after instead of being lost. Purge also drops the user's cached query vectors.
 - Citations: `[1; 2]` and ranges such as `[2-3]` are recognised; the citation guard expands and checks ranges, drops refs with no source and writes every kept marker as `[1, 2]`; a range spanning 10 or more refs (`[1-100]`) is left as plain text.
 - Chat stream: when the 300-second request limit or an internal crash stops a run after a write, the `error` says the changes are saved and asks the user to continue (it used to say "Please try again").
+
+## Bug fixes: web app state and data flow (Round 11)
+
+No request or response shape changed. Client behaviour that relies on the contract:
+
+- `POST /api/tasks/reorder` and `POST /api/prospects/reorder`: after a drag on the board the web app sends **only the moved card** with a `position` between those of its new visible neighbours (positions are real numbers), and renumbers the visible column only when its neighbours have equal positions. Cards hidden by a search, filter or saved view keep their positions (the whole visible column used to be renumbered `0…n-1`, which reshuffled the hidden cards).
+- Every write and confirm tool the agent can run is listed in the web app's tool table with the caches it refreshes after a successful `tool_result`; `merge_prospects` was missing, so a merge done by the copilot left the merged-away prospect on screen. An AI-service test now checks the table against the tool registry.
+- Agent `remember` / `forget_memory` and knowledge-base edits refresh only the memory list and the index stats, not the whole `ai` cache scope, so they no longer regenerate the daily briefing (`POST /api/ai/briefing`, a rate-limited model call).
+- Stopping a timer at the end of a focus round that ended while the app was closed: `POST /api/time-entries/stop`, then `PATCH /api/time-entries/:id { endedAt }` with the moment the round ended.

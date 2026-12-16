@@ -1,7 +1,7 @@
 import { CalendarClock, Plus } from 'lucide-react'
 import { useCallback, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
-import { Kanban, type KanbanMove } from '@/components/kanban'
+import { Kanban, movedPositions, type KanbanMove } from '@/components/kanban'
 import { Avatar, Button, Skeleton } from '@/components/ui'
 import { STAGE_META } from '@/lib/constants'
 import { formatCurrency, formatRelativeTime } from '@/lib/format'
@@ -72,9 +72,9 @@ export function PipelineBoard({ prospects, filters, loading }: { prospects: Pros
 
   const onMove = ({ item, from, to, next }: KanbanMove<Prospect, ProspectStage>) => {
     const byId = new Map(prospects.map((p) => [p.id, p]))
-    const nextList = PROSPECT_STAGES.flatMap((stage) => (next[stage] ?? []).map((id, position) => ({ ...byId.get(id)!, stage, position })))
-    const affected = new Set<ProspectStage>([from, to])
-    const items = nextList.filter((p) => affected.has(p.stage)).map((p) => ({ id: p.id, stage: p.stage, position: p.position }))
+    const changed = movedPositions(next, to, item.id, (id) => byId.get(id)?.position ?? 0)
+    const nextList = PROSPECT_STAGES.flatMap((stage) => (next[stage] ?? []).map((id) => ({ ...byId.get(id)!, stage, position: changed.get(id) ?? byId.get(id)!.position })))
+    const items = [...changed].map(([id, position]) => ({ id, stage: to, position }))
     const pointer = lastPointer.current
     reorder.mutate(
       { items, next: nextList },

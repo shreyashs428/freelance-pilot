@@ -9,6 +9,7 @@ import { dayDiff } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { FollowUp } from '@/types'
 import { FollowUpRow } from './follow-up-row'
+import { LoadError } from '@/components/load-error'
 
 type GroupKey = 'overdue' | 'today' | 'upcoming' | 'done'
 
@@ -54,6 +55,8 @@ export default function FollowUpsPage() {
             <Skeleton key={i} className="h-40 w-full rounded-xl" />
           ))}
         </div>
+      ) : all.isError && !all.data ? (
+        <LoadError what="your follow-ups" error={all.error} onRetry={() => all.refetch()} />
       ) : pending === 0 && groups.done.length === 0 ? (
         <Card>
           <EmptyState

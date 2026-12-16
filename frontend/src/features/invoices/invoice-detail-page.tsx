@@ -11,6 +11,8 @@ import { useDeleteInvoice, useInvoice, useUpdateInvoice } from './hooks'
 import { InvoiceComposer } from './invoice-composer'
 import { InvoiceDocument } from './invoice-document'
 import { InvoiceStatusBadge } from './status'
+import { LoadError } from '@/components/load-error'
+import { isNotFound } from '@/lib/api'
 
 function MarkPaidDialog({ open, onClose, invoice }: { open: boolean; onClose: () => void; invoice: InvoiceDetail }) {
   const update = useUpdateInvoice()
@@ -64,7 +66,8 @@ function TimelineRow({ icon, label, at, tone, last }: { icon: ReactNode; label: 
 export default function InvoiceDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { data: inv, isLoading } = useInvoice(id)
+  const invoice = useInvoice(id)
+  const { data: inv, isLoading } = invoice
   const update = useUpdateInvoice()
   const del = useDeleteInvoice()
   const [editOpen, setEditOpen] = useState(false)
@@ -78,7 +81,13 @@ export default function InvoiceDetailPage() {
         <Skeleton className="h-[640px] rounded-2xl" />
       </Page>
     )
-  if (!inv)
+  if (!inv && invoice.isError && !isNotFound(invoice.error))
+    return (
+      <Page title="Invoice">
+        <LoadError what="this invoice" error={invoice.error} onRetry={() => invoice.refetch()} />
+      </Page>
+    )
+  if (!inv || isNotFound(invoice.error))
     return (
       <Page title="Invoice not found">
         <EmptyState icon={<ReceiptText />} title="Invoice not found" description="It may have been a draft that was deleted." action={<Button onClick={() => navigate('/invoices')}>Back to invoices</Button>} />

@@ -62,15 +62,79 @@ export type Scope =
   | 'notifications'
   | 'views'
 
+/**
+ * What each kind of write must refresh. Besides the entity's own lists and details this covers every
+ * cached view that embeds it: names copied onto other rows (`Task.projectName`, `TimeEntry.taskTitle`,
+ * `FollowUp.prospectName` …) and records the backend changes as a side effect (deleting a prospect
+ * deletes its follow-ups and unlinks its tasks, projects and docs; deleting a task unlinks its time).
+ */
+/** A top-level scope (`'tasks'`) or a key prefix (`['ai', 'rag']`) to invalidate. */
+export type QueryScope = string | readonly string[]
+
 export const SCOPES = {
-  tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search', 'calendar', 'notifications'],
-  prospects: ['prospects', 'prospect', 'dashboard', 'search', 'invoices', 'invoice', 'calendar', 'notifications'],
+  tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search', 'calendar', 'notifications', 'time-entries', 'timer', 'unbilled'],
+  prospects: [
+    'prospects',
+    'prospect',
+    'dashboard',
+    'search',
+    'invoices',
+    'invoice',
+    'calendar',
+    'notifications',
+    'follow-ups',
+    'tasks',
+    'task',
+    'projects',
+    'project',
+    'unbilled',
+    'knowledge',
+    'knowledge-doc',
+  ],
   activities: ['prospect', 'prospects', 'dashboard'],
   followUps: ['follow-ups', 'prospect', 'prospects', 'dashboard', 'calendar', 'notifications'],
-  projects: ['projects', 'project', 'dashboard', 'prospect', 'search', 'invoices', 'invoice', 'unbilled', 'calendar', 'notifications'],
+  projects: [
+    'projects',
+    'project',
+    'dashboard',
+    'prospect',
+    'search',
+    'invoices',
+    'invoice',
+    'unbilled',
+    'calendar',
+    'notifications',
+    'tasks',
+    'task',
+    'time-entries',
+    'timer',
+    'knowledge',
+    'knowledge-doc',
+  ],
   time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project', 'unbilled', 'invoices', 'notifications'],
   invoices: ['invoices', 'invoice', 'unbilled', 'time-entries', 'dashboard', 'calendar', 'notifications'],
   calendar: ['calendar', 'tasks', 'task', 'follow-ups', 'prospect', 'invoices', 'invoice', 'projects', 'project', 'dashboard', 'notifications'],
-  knowledge: ['knowledge', 'knowledge-doc', 'ai'],
-  memories: ['ai'],
-} satisfies Record<string, Scope[] | string[]>
+  /** Merging moves the duplicate's history, follow-ups, tasks, projects, invoices and docs, then deletes it. */
+  merge: [
+    'prospects',
+    'prospect',
+    'dashboard',
+    'search',
+    'invoices',
+    'invoice',
+    'calendar',
+    'notifications',
+    'follow-ups',
+    'tasks',
+    'task',
+    'projects',
+    'project',
+    'unbilled',
+    'knowledge',
+    'knowledge-doc',
+  ],
+  // Only the index stats under `ai`: the whole `ai` scope also holds the daily briefing (a rate-limited model
+  // call that refetching would regenerate), the AI status and the conversation list.
+  knowledge: ['knowledge', 'knowledge-doc', ['ai', 'rag']],
+  memories: [['ai', 'memories']],
+} satisfies Record<string, readonly QueryScope[]>

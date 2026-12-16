@@ -8,6 +8,7 @@ import { patchListItems, removeListItems, rollback, snapshot, toastError } from 
 import { invalidateScopes } from '@/lib/query-client'
 import { qk, SCOPES } from '@/lib/query-keys'
 import type {
+  CalendarView,
   MergeChoice,
   MergeField,
   ActivityInput,
@@ -42,7 +43,7 @@ export function useMergeProspects() {
     onSuccess: (p, { sourceId }) => {
       qc.removeQueries({ queryKey: qk.prospect(sourceId) })
       qc.setQueryData(qk.prospect(p.id), p)
-      invalidateScopes(qc, [...SCOPES.prospects, ...SCOPES.followUps, 'tasks', 'projects', 'knowledge'])
+      invalidateScopes(qc, SCOPES.merge)
       toast.success('Prospects merged', { description: `History moved into ${p.name}` })
     },
     onError: (e) => toastError(e, 'Couldn’t merge the prospects'),
@@ -50,7 +51,13 @@ export function useMergeProspects() {
 }
 
 export function useProspect(id: ID | undefined) {
-  return useQuery({ queryKey: qk.prospect(id ?? ''), queryFn: () => api.prospects.get(id as ID), enabled: !!id })
+  // Tasks deleted from a drawer opened on this page wait out their undo window hidden (follow-up rows hide themselves).
+  const hidden = useHiddenIds('task')
+  const select = useCallback(
+    (p: ProspectDetail) => (hidden.length && p.tasks?.some((t) => hidden.includes(t.id)) ? { ...p, tasks: withoutHidden(p.tasks, hidden) } : p),
+    [hidden],
+  )
+  return useQuery({ queryKey: qk.prospect(id ?? ''), queryFn: () => api.prospects.get(id as ID), enabled: !!id, select })
 }
 
 export function useCreateProspect() {
@@ -204,7 +211,17 @@ export function useDeleteFollowUp() {
         kind: 'follow_up',
         ids: [f.id],
         commit: ([id], o) => api.followUps.remove(id, o),
-        onCommitted: () => invalidateScopes(qc, SCOPES.followUps),
+        onCommitted: () => {
+          // Out of the caches before the row stops being hidden, so it doesn't flash back until the refetch lands.
+          removeListItems(qc, 'follow-ups', f.id)
+          qc.setQueriesData<ProspectDetail>({ queryKey: ['prospect'] }, (old) =>
+            old?.followUps?.some((x) => x.id === f.id) ? { ...old, followUps: old.followUps.filter((x) => x.id !== f.id) } : old,
+          )
+          qc.setQueriesData<CalendarView>({ queryKey: ['calendar'] }, (old) =>
+            old?.items?.some((i) => i.type === 'follow_up' && i.entityId === f.id) ? { ...old, items: old.items.filter((i) => !(i.type === 'follow_up' && i.entityId === f.id)) } : old,
+          )
+          invalidateScopes(qc, SCOPES.followUps)
+        },
         onFailed: (e) => toastError(e, 'Couldn’t remove the follow-up'),
       })
       toast('Follow-up removed', { description: f.title, duration: UNDO_WINDOW_MS, action: { label: 'Undo', onClick: () => handle.undo() } })

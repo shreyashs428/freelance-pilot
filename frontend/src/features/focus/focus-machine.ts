@@ -54,6 +54,11 @@ export function progress(s: FocusSession, now: number) {
 
 export const isPhaseOver = (s: FocusSession, now: number) => remainingMs(s, now) === 0
 
+/** When the running phase ends (or ended): its start plus what was left of it. Paused phases never end. */
+export function phaseEndsAt(s: FocusSession): number {
+  return s.startedAt === null ? Infinity : s.startedAt + Math.max(0, s.durationMs - s.elapsedBeforeMs)
+}
+
 export function pause(s: FocusSession, now: number): FocusSession {
   return isPaused(s) ? s : { ...s, elapsedBeforeMs: elapsedMs(s, now), startedAt: null }
 }

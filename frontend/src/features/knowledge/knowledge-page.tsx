@@ -16,6 +16,7 @@ import { KNOWLEDGE_KINDS, type KnowledgeDocSummary, type KnowledgeKind } from '@
 import { useKnowledge } from './hooks'
 import { RetrievalPlayground } from './retrieval-playground'
 import { UploadDropzone } from './upload-dropzone'
+import { LoadError } from '@/components/load-error'
 
 function DocCard({ d }: { d: KnowledgeDocSummary }) {
   return (
@@ -139,6 +140,8 @@ export default function KnowledgePage() {
                 <Skeleton key={i} className="h-44 rounded-xl" />
               ))}
             </div>
+          ) : docs.isError && !docs.data ? (
+            <LoadError what="your documents" error={docs.error} onRetry={() => docs.refetch()} />
           ) : (docs.data ?? []).length === 0 ? (
             <Card>
               <EmptyState

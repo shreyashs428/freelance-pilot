@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useCallback } from 'react'
 import { motion } from 'motion/react'
 import { AlarmClock, Briefcase, CalendarCheck, CheckCircle2, Clock, DollarSign, ListTodo, Plus, ReceiptText, Scale, Trophy } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -15,6 +16,7 @@ import { api, errorMessage } from '@/lib/api'
 import { ACTIVITY_LABELS } from '@/lib/constants'
 import { formatCurrency, formatDuration, formatRelativeTime, greeting, toISODate } from '@/lib/format'
 import { qk } from '@/lib/query-keys'
+import { useHiddenIds, withoutHidden } from '@/lib/undo'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -28,7 +30,10 @@ import { PipelineChart, RevenueChart, TimeChart } from './charts'
 import { StatCard } from './stat-card'
 
 export function useDashboard() {
-  return useQuery({ queryKey: qk.dashboard, queryFn: () => api.dashboard(), staleTime: 20_000 })
+  // Tasks deleted from a drawer opened here wait out their undo window hidden, like on the Tasks page.
+  const hidden = useHiddenIds('task')
+  const select = useCallback((d: DashboardData) => (hidden.length && d.todayTasks?.some((t) => hidden.includes(t.id)) ? { ...d, todayTasks: withoutHidden(d.todayTasks, hidden) } : d), [hidden])
+  return useQuery({ queryKey: qk.dashboard, queryFn: () => api.dashboard(), staleTime: 20_000, select })
 }
 
 function Stats({ d, currency }: { d: DashboardData; currency: string }) {

@@ -31,3 +31,13 @@ export const useFocusStore = create<FocusState>()(
     { name: 'fp-focus', partialize: (s) => ({ session: s.session }) },
   ),
 )
+
+/**
+ * Opens the running focus session, or starts one (on `task` if given, otherwise plain deep work).
+ * Never replaces a running session: that would drop its rounds and stop the time it is tracking.
+ */
+export function openOrStartFocus(task?: { id: string; title: string; projectId: string | null } | null) {
+  const focus = useFocusStore.getState()
+  if (focus.session) return focus.setExpanded(true)
+  focus.start(task ? { taskId: task.id, title: task.title, projectId: task.projectId } : { taskId: null, title: 'Deep work' })
+}

@@ -19,6 +19,8 @@ import { useUiStore } from '@/stores/ui'
 import { useDeleteProject, useProject } from './hooks'
 import { projectEarnings } from './project-card'
 import { ProjectFormDialog } from './project-form-dialog'
+import { LoadError } from '@/components/load-error'
+import { isNotFound } from '@/lib/api'
 
 function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
@@ -56,7 +58,13 @@ export default function ProjectDetailPage() {
         <Skeleton className="h-72 rounded-xl" />
       </Page>
     )
-  if (!p)
+  if (!p && project.isError && !isNotFound(project.error))
+    return (
+      <Page title="Project">
+        <LoadError what="this project" error={project.error} onRetry={() => project.refetch()} />
+      </Page>
+    )
+  if (!p || isNotFound(project.error))
     return (
       <Page title="Project not found">
         <EmptyState title="Project not found" action={<Button onClick={() => navigate('/projects')}>Back to projects</Button>} />

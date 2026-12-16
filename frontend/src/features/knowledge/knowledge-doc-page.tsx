@@ -9,6 +9,8 @@ import { KIND_META } from '@/lib/constants'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { DocEditorDialog } from './doc-editor-dialog'
 import { useDeleteDoc, useKnowledgeDoc } from './hooks'
+import { LoadError } from '@/components/load-error'
+import { isNotFound } from '@/lib/api'
 
 export default function KnowledgeDocPage() {
   const { id } = useParams()
@@ -27,7 +29,13 @@ export default function KnowledgeDocPage() {
         <Skeleton className="h-96 rounded-xl" />
       </Page>
     )
-  if (!d)
+  if (!d && doc.isError && !isNotFound(doc.error))
+    return (
+      <Page title="Document">
+        <LoadError what="this document" error={doc.error} onRetry={() => doc.refetch()} />
+      </Page>
+    )
+  if (!d || isNotFound(doc.error))
     return (
       <Page title="Document not found">
         <EmptyState title="Document not found" action={<Button onClick={() => navigate('/knowledge')}>Back to knowledge</Button>} />

@@ -17,6 +17,7 @@ import type { TimeEntry } from '@/types'
 import { billableEarnings } from './earnings'
 import { manualRange } from './manual-range'
 import { useCreateTimeEntry, useDeleteTimeEntry, useRunningTimer, useStartTimer, useStopTimer, useTimeEntries, useUpdateTimeEntry } from './hooks'
+import { LoadError } from '@/components/load-error'
 
 function LiveTimer() {
   const { data: running, isLoading } = useRunningTimer()
@@ -383,6 +384,8 @@ export default function TimePage() {
 
         {entries.isLoading ? (
           <Skeleton className="h-60 rounded-xl" />
+        ) : entries.isError && !entries.data ? (
+          <LoadError what="your time entries" error={entries.error} onRetry={() => entries.refetch()} />
         ) : grouped.length === 0 ? (
           <Card>
             <EmptyState icon={<Clock />} title="No time this week" description="Start the timer above (or press S anywhere) or log time manually. Billable entries flow straight into invoices and the timesheet." />

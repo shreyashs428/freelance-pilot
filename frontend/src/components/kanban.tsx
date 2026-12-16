@@ -270,7 +270,27 @@ export function Kanban<T extends { id: string }, C extends string>({
   )
 }
 
-/** Turn a column map into reorder payload rows for every item in the affected columns. */
-export function reorderRows<C extends string>(next: ColumnMap<C>, columns: C[]) {
-  return columns.flatMap((col) => (next[col] ?? []).map((id, position) => ({ id, col, position })))
+/**
+ * New positions after a board move: `id → position` for every card whose position has to change.
+ * Only the moved card gets one, between the positions of its new neighbours, so cards that are not on the
+ * board right now (filtered out by a search or a saved view, or waiting out an undo) keep their place.
+ * Renumbering the visible cards 0…n-1 instead would push those hidden cards around in the full list.
+ * When the neighbours leave no room (equal positions), the visible column is numbered from its lowest position.
+ */
+export function movedPositions<C extends string>(next: ColumnMap<C>, to: C, movedId: string, positionOf: (id: string) => number): Map<string, number> {
+  const ids = next[to] ?? []
+  const i = ids.indexOf(movedId)
+  if (i < 0) return new Map()
+  const before = i > 0 ? positionOf(ids[i - 1]) : null
+  const after = i < ids.length - 1 ? positionOf(ids[i + 1]) : null
+  let position: number | null
+  if (before !== null && after !== null) {
+    const mid = before + (after - before) / 2
+    position = mid > before && mid < after ? mid : null
+  } else if (before !== null) position = Math.floor(before) + 1
+  else if (after !== null) position = Math.ceil(after) - 1
+  else position = positionOf(movedId)
+  if (position !== null) return new Map([[movedId, position]])
+  const base = Math.min(...ids.filter((id) => id !== movedId).map(positionOf))
+  return new Map(ids.map((id, n) => [id, base + n]))
 }

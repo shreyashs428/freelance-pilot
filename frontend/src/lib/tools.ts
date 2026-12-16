@@ -1,4 +1,4 @@
-import { SCOPES } from '@/lib/query-keys'
+import { SCOPES, type QueryScope } from '@/lib/query-keys'
 
 interface ToolMeta {
   /** Shown while the tool runs. */
@@ -6,7 +6,7 @@ interface ToolMeta {
   /** Shown when it succeeded. */
   done: string
   /** Query scopes to invalidate after a successful run. */
-  invalidates?: readonly string[]
+  invalidates?: readonly QueryScope[]
   icon: 'read' | 'write' | 'danger' | 'ai' | 'search' | 'timer' | 'memory' | 'plan'
   /** Not listed as a tool step (rendered elsewhere, e.g. the plan card). */
   hidden?: boolean
@@ -30,6 +30,11 @@ export const TOOL_META: Record<string, ToolMeta> = {
   get_invoice: read('Opening an invoice', 'Opened an invoice'),
   get_unbilled_time: read('Finding unbilled time', 'Found unbilled time'),
   get_next_actions: read('Working out your next best actions', 'Worked out your next best actions'),
+  get_pipeline_analytics: read('Analysing your pipeline', 'Analysed your pipeline'),
+  find_duplicate_prospects: read('Looking for duplicate prospects', 'Looked for duplicate prospects'),
+  get_timesheet: read('Building your timesheet', 'Built your timesheet'),
+  list_templates: read('Looking through your templates', 'Looked through your templates'),
+  render_template: read('Filling in a template', 'Filled in a template'),
   list_memories: { pending: 'Checking what I remember', done: 'Checked what I remember', icon: 'memory' },
   search: { pending: 'Searching your workspace', done: 'Searched your workspace', icon: 'search' },
   search_knowledge: { pending: 'Searching your knowledge base', done: 'Searched your knowledge base', icon: 'search' },
@@ -72,6 +77,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   delete_project: { pending: 'Deleting a project', done: 'Deleted a project', invalidates: SCOPES.projects, icon: 'danger' },
   delete_invoice: { pending: 'Deleting a draft invoice', done: 'Deleted a draft invoice', invalidates: SCOPES.invoices, icon: 'danger' },
   bulk_update_tasks: { pending: 'Updating tasks', done: 'Updated tasks', invalidates: SCOPES.tasks, icon: 'danger' },
+  // A merge moves the duplicate's activities, follow-ups, tasks, projects, invoices and docs, then deletes it.
+  merge_prospects: { pending: 'Merging two prospects', done: 'Merged two prospects', invalidates: SCOPES.merge, icon: 'danger' },
   reschedule_item: { pending: 'Rescheduling', done: 'Rescheduled', invalidates: SCOPES.calendar, icon: 'write' },
 
   remember: { pending: 'Saving to memory', done: 'Saved to memory', invalidates: SCOPES.memories, icon: 'memory' },
@@ -80,6 +87,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
 
   draft_email: { pending: 'Drafting an email', done: 'Drafted an email', icon: 'ai' },
   plan_day: { pending: 'Planning your day', done: 'Planned your day', icon: 'ai' },
+  generate_proposal: { pending: 'Gathering material for a proposal', done: 'Gathered material for a proposal', icon: 'ai' },
 }
 
 function humanize(name: string) {
@@ -94,7 +102,7 @@ export function toolLabel(name: string, state: 'pending' | 'ok' | 'error') {
   return state === 'pending' ? meta.pending : meta.done
 }
 
-export function toolInvalidations(name: string): readonly string[] {
+export function toolInvalidations(name: string): readonly QueryScope[] {
   return TOOL_META[name]?.invalidates ?? []
 }
 

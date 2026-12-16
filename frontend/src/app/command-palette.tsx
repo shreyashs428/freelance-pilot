@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Command } from 'cmdk'
 import {
   ArrowRight,
@@ -26,7 +26,7 @@ import { useNavigate } from 'react-router-dom'
 import { Dialog, Kbd, Spinner } from '@/components/ui'
 import { useAiEnabled } from '@/features/ai/hooks'
 import { useChatStore } from '@/features/copilot/chat-store'
-import { useFocusStore } from '@/features/focus/focus-store'
+import { openOrStartFocus, useFocusStore } from '@/features/focus/focus-store'
 import { useRunningTimer, useStartTimer, useStopTimer } from '@/features/time/hooks'
 import { useDebounce } from '@/hooks/use-debounce'
 import { api } from '@/lib/api'
@@ -34,6 +34,7 @@ import { STAGE_META, STATUS_META } from '@/lib/constants'
 import { qk } from '@/lib/query-keys'
 import { resolveTheme, useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
+import type { TaskDetail } from '@/types'
 import { NAV_ITEMS, SETTINGS_ITEM } from './nav'
 
 function Item({ value, onSelect, icon, children, hint, keywords }: { value: string; onSelect: () => void; icon: ReactNode; children: ReactNode; hint?: ReactNode; keywords?: string[] }) {
@@ -66,6 +67,9 @@ export function CommandPalette() {
   const { data: running } = useRunningTimer()
   const start = useStartTimer()
   const stop = useStopTimer()
+  const qc = useQueryClient()
+  const focusRunning = useFocusStore((s) => !!s.session)
+  const openTaskId = useUiStore((s) => s.taskId)
 
   useEffect(() => {
     if (!open) setSearch('')
@@ -193,8 +197,13 @@ export function CommandPalette() {
                 Start timer
               </Item>
             )}
-            <Item value="focus mode pomodoro deep work concentrate" icon={<Target />} hint="F" onSelect={() => run(() => useFocusStore.getState().start({ taskId: null, title: 'Deep work' }))}>
-              Start a focus session
+            <Item
+              value="focus mode pomodoro deep work concentrate"
+              icon={<Target />}
+              hint="F"
+              onSelect={() => run(() => openOrStartFocus(openTaskId ? qc.getQueryData<TaskDetail>(qk.task(openTaskId)) : undefined))}
+            >
+              {focusRunning ? 'Open the focus session' : 'Start a focus session'}
             </Item>
             <Item value="toggle theme dark light mode" icon={resolveTheme(theme) === 'dark' ? <Sun /> : <Moon />} hint="T" onSelect={() => run(toggleTheme)}>
               Switch to {resolveTheme(theme) === 'dark' ? 'light' : 'dark'} mode

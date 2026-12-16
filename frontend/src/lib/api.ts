@@ -111,6 +111,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The record does not exist (or is not this account's): only then may a page say "not found". */
+export function isNotFound(error: unknown) {
+  return error instanceof ApiError && error.status === 404
+}
+
 export function errorMessage(err: unknown, fallback = 'Something went wrong') {
   if (err instanceof ApiError) return err.message || fallback
   if (err instanceof Error) return err.message || fallback

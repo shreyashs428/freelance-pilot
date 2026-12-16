@@ -4,7 +4,7 @@ import { deferDelete, UNDO_WINDOW_MS, useHiddenIds, withoutHidden } from '@/lib/
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { formatDuration } from '@/lib/format'
-import { toastError } from '@/lib/optimistic'
+import { removeListItems, toastError } from '@/lib/optimistic'
 import { invalidateScopes } from '@/lib/query-client'
 import { qk, SCOPES } from '@/lib/query-keys'
 import type { ID, StartTimerInput, TimeEntry, TimeEntryFilters, TimeEntryInput } from '@/types'
@@ -59,7 +59,23 @@ export function useStartTimer() {
 export function useStopTimer() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => api.time.stop(),
+    /**
+     * `endedAt` (optional) closes the entry at an earlier moment than now, e.g. when a focus round ended while
+     * the app was closed: the entry is stopped, then its end moved back to when the round really ended.
+     */
+    mutationFn: async (vars: { endedAt?: string } | void) => {
+      const entry = await api.time.stop()
+      const endedAt = vars?.endedAt
+      if (!entry || !endedAt || !entry.endedAt) return entry
+      const at = Date.parse(endedAt)
+      // Within a minute of now is close enough (and saves a request when the round ended on screen).
+      if (!(at > Date.parse(entry.startedAt) && Date.parse(entry.endedAt) - at > 60_000)) return entry
+      try {
+        return await api.time.update(entry.id, { endedAt })
+      } catch {
+        return entry
+      }
+    },
     onMutate: async () => {
       await qc.cancelQueries({ queryKey: qk.timer })
       const prev = qc.getQueryData<TimeEntry | null>(qk.timer)
@@ -107,7 +123,11 @@ export function useDeleteTimeEntry() {
         kind: 'time_entry',
         ids: [e.id],
         commit: ([id], o) => api.time.remove(id, o),
-        onCommitted: () => invalidateScopes(qc, SCOPES.time),
+        onCommitted: () => {
+          // Out of the cached lists before the row stops being hidden, so it doesn't flash back until the refetch lands.
+          removeListItems(qc, 'time-entries', e.id)
+          invalidateScopes(qc, SCOPES.time)
+        },
         onFailed: (err) => toastError(err, 'Couldn’t delete the entry'),
       })
       toast(`Deleted ${formatDuration(e.minutes)} entry`, { duration: UNDO_WINDOW_MS, action: { label: 'Undo', onClick: () => handle.undo() } })

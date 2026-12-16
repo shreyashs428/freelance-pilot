@@ -16,6 +16,7 @@ import type { Invoice, InvoiceSummary, UnbilledGroup } from '@/types'
 import { useInvoices, useInvoiceSummary, useUnbilled } from './hooks'
 import { sumByCurrency } from './invoice-math'
 import { InvoiceStatusBadge } from './status'
+import { LoadError } from '@/components/load-error'
 
 type Tab = 'all' | 'outstanding' | 'overdue' | 'draft' | 'paid'
 const TABS: Tab[] = ['all', 'outstanding', 'overdue', 'draft', 'paid']
@@ -200,6 +201,8 @@ export default function InvoicesPage() {
                     <Skeleton key={i} className="h-10 rounded-lg" />
                   ))}
                 </div>
+              ) : invoices.isError && !invoices.data ? (
+                <LoadError bare what="your invoices" error={invoices.error} onRetry={() => invoices.refetch()} />
               ) : list.length === 0 ? (
                 all.length === 0 ? (
                   <EmptyState

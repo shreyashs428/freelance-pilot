@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api'
+import type { QueryScope } from '@/lib/query-keys'
 
 export function createQueryClient() {
   return new QueryClient({
@@ -21,6 +22,6 @@ export function createQueryClient() {
 
 export const queryClient = createQueryClient()
 
-export function invalidateScopes(client: QueryClient, scopes: readonly string[]) {
-  for (const scope of scopes) void client.invalidateQueries({ queryKey: [scope] })
+export function invalidateScopes(client: QueryClient, scopes: readonly QueryScope[]) {
+  for (const scope of scopes) void client.invalidateQueries({ queryKey: typeof scope === 'string' ? [scope] : [...scope] })
 }
