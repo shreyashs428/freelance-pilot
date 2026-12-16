@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 import { STAGE_PROBABILITY, type ActivityType, type FollowUpChannel, type KnowledgeKind, type ProjectStatus, type ProspectSource, type ProspectStage, type TaskPriority, type TaskStatus } from '../../common/enums';
 import { addDays, addMonths, localClock, minutesBetween, startOfLocalDay } from '../../common/utils/time';
 import { wordCount } from '../../common/utils/text';
+import type { AgentMemory, MemoryCategory, MemorySource } from '../../ai/agent-memory.entity';
+import { normalizeMemory } from '../../ai/memory-text';
 import type { Activity } from '../../prospects/activity.entity';
 import type { FollowUp } from '../../follow-ups/follow-up.entity';
 import type { Invoice, InvoiceItem } from '../../invoices/invoice.entity';
@@ -24,6 +26,7 @@ export interface DemoData {
   docs: Partial<KnowledgeDoc>[];
   invoices: Partial<Invoice>[];
   invoiceItems: Partial<InvoiceItem>[];
+  memories: Partial<AgentMemory>[];
 }
 
 /** Billing profile of the demo user (printed on invoices). */
@@ -531,5 +534,29 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
     });
   }
 
-  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs, invoices, invoiceItems };
+  // A few long-term copilot memories, as if the user had told the agent over time.
+  const memories: Partial<AgentMemory>[] = DEMO_MEMORIES.map((mem, i) => {
+    const at = daysAgoIso(30 - i * 4);
+    return {
+      id: randomUUID(),
+      userId,
+      content: mem.content,
+      normalized: normalizeMemory(mem.content),
+      category: mem.category,
+      source: mem.source,
+      pinned: mem.pinned ?? false,
+      createdAt: at,
+      updatedAt: at,
+    };
+  });
+
+  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs, invoices, invoiceItems, memories };
 }
+
+const DEMO_MEMORIES: { content: string; category: MemoryCategory; source: MemorySource; pinned?: boolean }[] = [
+  { content: 'Keep client emails short (under 150 words), warm but direct, and sign off with "Best, Alex".', category: 'style', source: 'user', pinned: true },
+  { content: 'I send invoices on the 1st and 15th of each month, with 14-day payment terms.', category: 'preference', source: 'agent' },
+  { content: 'Deep work blocks are 9:00-12:00; schedule calls in the afternoon only.', category: 'preference', source: 'user' },
+  { content: 'Northwind prefers quarterly prepayment and asks for a monthly hours report.', category: 'client', source: 'agent' },
+  { content: 'I do not take projects under 2,000 USD unless they are referrals.', category: 'fact', source: 'user' },
+];

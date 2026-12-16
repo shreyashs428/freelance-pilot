@@ -64,6 +64,17 @@ class Settings(BaseSettings):
     rag_chunk_tokens: int = Field(default=350, ge=80, le=2000)
     rag_sync_throttle_seconds: float = Field(default=20.0, ge=0)
     rag_preretrieval_timeout_seconds: float = 12.0
+    #: Retrieval result cache (0 disables). Entries are invalidated by any index change anyway.
+    rag_cache_ttl_seconds: float = Field(default=180.0, ge=0)
+    rag_cache_size: int = Field(default=512, ge=16, le=20000)
+
+    # --- Agent intelligence --------------------------------------------------
+    #: `auto` offers the model a relevant subset of tools per request (fewer tokens, better selection);
+    #: `all` always offers every tool (maximal prompt-cache reuse).
+    agent_tool_selection: Literal["auto", "all"] = "auto"
+    agent_memory_enabled: bool = True
+    agent_auto_title: bool = True
+    agent_guardrails: bool = True
 
     @field_validator("ai_provider", "embeddings_provider", "rag_rerank", mode="before")
     @classmethod

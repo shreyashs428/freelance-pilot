@@ -50,6 +50,8 @@ class ToolSpec:
 class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
+    #: Prompt tokens served from the provider's prompt cache (Claude), for cost observability.
+    cache_read_tokens: int = 0
 
 
 StopReason = Literal["end", "tool_use", "max_tokens"]

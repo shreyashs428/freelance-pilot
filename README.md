@@ -23,10 +23,12 @@ Browser ──► React (5173) ──/api──► NestJS (3000) ──X-Interna
 - **Projects and time:** projects linked to clients, budgets, a live timer, manual entries, billable hours and earnings at your rate.
 - **Invoices:** turn unbilled billable time (grouped per task at the right rate) and fixed line items into numbered invoices (`INV-2026-0001`) with tax and discounts; draft → sent → paid with automatic overdue status; billed time is locked; a polished invoice view that prints or saves to PDF from the browser; a "who owes you" receivables view; your business details and payment terms in Settings.
 - **Knowledge base:** proposals, rate cards, SOWs, meeting notes and templates. These, plus your CRM notes and activity history, feed the AI's retrieval index.
-- **Dashboard:** pipeline value, weighted value, win rate, revenue won vs. collected by month, receivables (outstanding, overdue, unbilled), hours this week, today's tasks and follow-ups.
+- **Dashboard:** pipeline value, weighted value, win rate, revenue won vs. collected by month, receivables (outstanding, overdue, unbilled), hours this week, today's tasks and follow-ups, and a ranked **next best actions** list (invoices to chase, deals going cold, overdue work, time to bill) that works without AI.
 - **AI copilot** (only shown when an AI key is configured):
-  - Agent loop with 35+ tools: plans your day, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails, answers "who owes me money?" and drafts invoices from unbilled time.
-  - Streams its steps live and asks before anything destructive (delete, bulk change).
+  - Agent loop with 40+ tools: plans your day, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails, answers "who owes me money?" and drafts invoices from unbilled time.
+  - Streams its steps live, shows a live **plan** for multi-step requests, and asks before anything destructive (delete, bulk change).
+  - **Long-term memory** of your preferences and client facts, viewable and editable in Settings.
+  - **Run details** under every answer (model, latency, time to first token, tokens, tool timings, retrieval cache, guardrails), thumbs up/down feedback, auto-generated chat titles, and a usage report in Settings.
   - Answers from your own data with numbered citations (advanced RAG, see below).
   - Prospect insights, daily briefing, AI task breakdown, email drafts.
 - **Polish:** dark and light themes, command palette (Ctrl+K), keyboard shortcuts (`?`), animations that respect reduced-motion, mobile layout.
@@ -35,7 +37,7 @@ The app works fully with **no AI key**: AI surfaces are hidden, and retrieval st
 
 ## AI architecture in one paragraph
 
-The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. An offline eval reports Recall@k, MRR and nDCG. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
+The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. Around the loop: per-user long-term memory ranked into the prompt, dynamic tool selection (BM25 over tool docs, ~17 of 43 tools offered per turn), prompt-injection guardrails (scan, defang and fence untrusted text; write tools may only target ids seen in the run), a retrieval cache with near-duplicate matching, and per-run telemetry. Offline evals report Recall@k, MRR and nDCG for retrieval and tool-selection recall for the agent. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
 
 ## Run it on Windows
 
@@ -92,6 +94,7 @@ cd backend;    npm test; npm run test:e2e
 cd frontend;   npm test; npm run build
 cd ai-service; .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt; .\.venv\Scripts\pytest -q
 cd ai-service; .\.venv\Scripts\python.exe -m app.rag.eval        # retrieval quality report
+cd ai-service; .\.venv\Scripts\python.exe -m app.evals           # agent tool-selection / planning report
 ```
 
 ## Docs

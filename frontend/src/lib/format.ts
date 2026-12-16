@@ -182,3 +182,8 @@ export function startOfWeek(d: Date) {
   const day = (d.getDay() + 6) % 7
   return startOfDay(addDays(d, -day))
 }
+
+/** Milliseconds as "420 ms", "2.4 s" or "14 s". */
+export function formatMs(ms: number) {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`
+}

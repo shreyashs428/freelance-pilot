@@ -154,6 +154,7 @@ class ClaudeProvider(Provider):
         usage = Usage(
             input_tokens=int(getattr(final.usage, "input_tokens", 0) or 0),
             output_tokens=int(getattr(final.usage, "output_tokens", 0) or 0),
+            cache_read_tokens=int(getattr(final.usage, "cache_read_input_tokens", 0) or 0),
         )
         log.info(
             "claude model=%s stop=%s in=%s out=%s cache_read=%s latency=%.0fms",

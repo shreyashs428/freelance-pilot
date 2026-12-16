@@ -1,12 +1,13 @@
-import { BookOpen, Check, ChevronDown, Eye, PenLine, Search, ShieldAlert, Sparkles, Timer, X } from 'lucide-react'
+import { Brain, BookOpen, Check, ChevronDown, Eye, ListChecks, PenLine, Search, ShieldAlert, Sparkles, Timer, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { Spinner } from '@/components/ui'
+import { formatMs } from '@/lib/format'
 import { toolIcon, toolLabel } from '@/lib/tools'
 import { cn } from '@/lib/utils'
 import type { ToolStep } from './chat-reducer'
 
-const ICONS = { read: Eye, write: PenLine, danger: ShieldAlert, ai: Sparkles, search: Search, timer: Timer }
+const ICONS = { read: Eye, write: PenLine, danger: ShieldAlert, ai: Sparkles, search: Search, timer: Timer, memory: Brain, plan: ListChecks }
 
 function StepIcon({ step }: { step: ToolStep }) {
   if (step.state === 'pending') return <Spinner className="size-3.5 text-accent" label="Running" />
@@ -67,7 +68,12 @@ export function ToolSteps({ steps, streaming }: { steps: ToolStep[]; streaming: 
                         <Icon className="size-3 text-fg-subtle" aria-hidden="true" />
                         {toolLabel(s.name, s.state)}
                       </p>
-                      {s.summary && <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">{s.summary}</p>}
+                      {s.summary && (
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">
+                          {s.summary}
+                          {typeof s.durationMs === 'number' && <span className="tabular text-fg-subtle"> · {formatMs(s.durationMs)}</span>}
+                        </p>
+                      )}
                       {!s.summary && preview && <p className="mt-0.5 truncate font-mono text-[10px] text-fg-subtle">{preview}</p>}
                     </div>
                   </motion.li>

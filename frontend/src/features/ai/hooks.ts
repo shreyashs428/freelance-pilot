@@ -4,7 +4,7 @@ import { api, type RagSearchInput } from '@/lib/api'
 import { toastError } from '@/lib/optimistic'
 import { invalidateScopes } from '@/lib/query-client'
 import { qk, SCOPES } from '@/lib/query-keys'
-import type { AiStatus, EmailPurpose, ID } from '@/types'
+import type { AiStatus, Conversation, EmailPurpose, ID, Memory, MemoryInput } from '@/types'
 
 export const AI_DISABLED_STATUS: AiStatus = { enabled: false, providers: [], primary: null }
 
@@ -90,4 +90,100 @@ export function useReindex() {
     },
     onError: (e) => toastError(e, 'Couldn’t reindex'),
   })
+}
+
+export function useRenameConversation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, title }: { id: ID; title: string }) => api.ai.renameConversation(id, title),
+    onMutate: async ({ id, title }) => {
+      await qc.cancelQueries({ queryKey: qk.conversations })
+      const previous = qc.getQueryData<Conversation[]>(qk.conversations)
+      qc.setQueryData<Conversation[]>(qk.conversations, (list) => list?.map((c) => (c.id === id ? { ...c, title, titleSource: 'user' } : c)))
+      return { previous }
+    },
+    onError: (e, _vars, context) => {
+      if (context?.previous) qc.setQueryData(qk.conversations, context.previous)
+      toastError(e, 'Couldn’t rename the conversation')
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.conversations }),
+  })
+}
+
+// ---- Next best actions (works without AI: computed by the backend)
+
+export function useNextActions(limit = 6) {
+  return useQuery({ queryKey: [...qk.nextActions, limit], queryFn: () => api.nextActions(limit), staleTime: 60_000 })
+}
+
+// ---- Long-term memory
+
+export function useMemories(enabled = true) {
+  return useQuery({ queryKey: qk.memories, queryFn: () => api.ai.memories.list(), enabled })
+}
+
+export function useCreateMemory() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: MemoryInput) => api.ai.memories.create(body),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: qk.memories })
+      toast.success(res.created ? 'Memory saved' : 'Already remembered')
+    },
+    onError: (e) => toastError(e, 'Couldn’t save the memory'),
+  })
+}
+
+export function useUpdateMemory() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: ID } & Partial<MemoryInput>) => api.ai.memories.update(id, body),
+    onMutate: async ({ id, ...body }) => {
+      await qc.cancelQueries({ queryKey: qk.memories })
+      const previous = qc.getQueryData<Memory[]>(qk.memories)
+      qc.setQueryData<Memory[]>(qk.memories, (list) => list?.map((m) => (m.id === id ? { ...m, ...body } : m)))
+      return { previous }
+    },
+    onError: (e, _vars, context) => {
+      if (context?.previous) qc.setQueryData(qk.memories, context.previous)
+      toastError(e, 'Couldn’t update the memory')
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.memories }),
+  })
+}
+
+export function useDeleteMemory() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: ID) => api.ai.memories.remove(id),
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: qk.memories })
+      const previous = qc.getQueryData<Memory[]>(qk.memories)
+      qc.setQueryData<Memory[]>(qk.memories, (list) => list?.filter((m) => m.id !== id))
+      return { previous }
+    },
+    onError: (e, _id, context) => {
+      if (context?.previous) qc.setQueryData(qk.memories, context.previous)
+      toastError(e, 'Couldn’t delete the memory')
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.memories }),
+  })
+}
+
+export function useClearMemories() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.ai.memories.clear(),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: qk.memories })
+      toast.success(`Forgot ${res.deleted} ${res.deleted === 1 ? 'memory' : 'memories'}`)
+    },
+    onError: (e) => toastError(e, 'Couldn’t clear memories'),
+  })
+}
+
+// ---- Usage / observability
+
+export function useAiUsage(days: number, enabled = true) {
+  return useQuery({ queryKey: qk.aiUsage(days), queryFn: () => api.ai.usage(days), enabled, staleTime: 60_000 })
 }

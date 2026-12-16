@@ -345,6 +345,10 @@ def create_app(settings: Settings | None = None, provider_factory: ProviderFacto
                 context=body.context.model_dump(exclude_none=True) if body.context else None,
                 context_entity=entity,
                 is_disconnected=request.is_disconnected,
+                tool_selection=settings.agent_tool_selection,
+                memory=settings.agent_memory_enabled,
+                guardrails=settings.agent_guardrails,
+                generate_title=settings.agent_auto_title,
             )
             history = [HistoryItem(m.role, m.content) for m in body.messages]
             pending = PendingAction(body.pendingAction.id, body.pendingAction.name, body.pendingAction.input) if body.pendingAction else None

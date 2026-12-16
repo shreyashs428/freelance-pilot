@@ -1,9 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AccessToken, CurrentUser } from '../common/decorators/current-user.decorator';
 import type { User } from '../users/user.entity';
-import { BreakdownDto, ChatDto, DraftEmailDto, RagSearchDto } from './ai.dto';
+import { BreakdownDto, ChatDto, DraftEmailDto, FeedbackDto, RagSearchDto, RenameConversationDto, UsageQueryDto } from './ai.dto';
 import { AiService } from './ai.service';
 import { ChatService } from './chat.service';
 
@@ -30,6 +30,22 @@ export class AiController {
   @Get('conversations/:id')
   conversation(@CurrentUser() user: User, @Param('id') id: string) {
     return this.chat.get(user, id);
+  }
+
+  @Patch('conversations/:id')
+  renameConversation(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: RenameConversationDto) {
+    return this.chat.rename(user, id, dto);
+  }
+
+  @Patch('messages/:id/feedback')
+  feedback(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: FeedbackDto) {
+    return this.chat.feedback(user, id, dto);
+  }
+
+  /** Copilot observability: runs, tokens, latency, tool usage and feedback over the last N days. */
+  @Get('usage')
+  usage(@CurrentUser() user: User, @Query() q: UsageQueryDto) {
+    return this.chat.usage(user, q);
   }
 
   @Delete('conversations/:id')

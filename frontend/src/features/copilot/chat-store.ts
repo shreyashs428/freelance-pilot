@@ -4,7 +4,7 @@ import { api, ApiError, errorMessage } from '@/lib/api'
 import { invalidateScopes, queryClient } from '@/lib/query-client'
 import { qk } from '@/lib/query-keys'
 import { toolInvalidations } from '@/lib/tools'
-import type { AgentEvent, ChatContext, ChatRequest, ID } from '@/types'
+import type { AgentEvent, ChatContext, ChatRequest, Conversation, ID, MessageFeedback } from '@/types'
 import {
   applyEvent,
   createAssistantMessage,
@@ -28,6 +28,15 @@ interface ChatState {
   stop: () => void
   reset: () => void
   load: (id: ID) => Promise<void>
+  /** Thumbs up/down on an assistant message (click the same rating again to clear it). */
+  rate: (localId: string, feedback: MessageFeedback) => Promise<void>
+}
+
+/** Shows a generated/renamed title in the conversation list without waiting for a refetch. */
+export function applyTitle(conversationId: ID, title: string) {
+  queryClient.setQueryData<Conversation[]>(qk.conversations, (list) =>
+    list?.map((c) => (c.id === conversationId && c.titleSource !== 'user' ? { ...c, title, titleSource: 'ai' } : c)),
+  )
 }
 
 let controller: AbortController | null = null
@@ -54,6 +63,12 @@ export const useChatStore = create<ChatState>()((set, get) => {
       if (runId !== runSeq) return
       if (ev.type === 'conversation') {
         set({ conversationId: ev.conversationId })
+        if (ev.messageId) patchMessage(bubble.id, (m) => applyEvent(m, ev))
+        return
+      }
+      if (ev.type === 'title') {
+        const id = get().conversationId
+        if (id && ev.title) applyTitle(id, ev.title)
         return
       }
       patchMessage(bubble.id, (m) => applyEvent(m, ev))
@@ -131,6 +146,20 @@ export const useChatStore = create<ChatState>()((set, get) => {
       abortCurrent()
       runSeq++
       set({ conversationId: null, messages: [], streaming: false, lastRequest: null, historyError: null, loadingHistory: false })
+    },
+
+    rate: async (localId, feedback) => {
+      const msg = get().messages.find((m) => m.id === localId)
+      if (!msg || msg.role !== 'assistant' || !msg.serverId) return
+      const previous = msg.feedback
+      const next = previous === feedback ? null : feedback
+      patchMessage(localId, (m) => ({ ...m, feedback: next }))
+      try {
+        await api.ai.feedback(msg.serverId, next)
+      } catch (err) {
+        patchMessage(localId, (m) => ({ ...m, feedback: previous }))
+        throw err
+      }
     },
 
     load: async (id) => {

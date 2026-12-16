@@ -24,7 +24,7 @@ def user(text: str) -> list[HistoryItem]:
 async def test_plain_answer_streams_text_and_ends_with_done(ctx) -> None:
     p = FakeProvider("claude", [text_turn("Hello Ada!")])
     events = await collect(agent(ctx, p).run(user("hi")))
-    assert types(events) == ["start", "text", "text", "done"]
+    assert types(events) == ["start", "text", "text", "run", "done"]
     assert events[0] == {"type": "start", "provider": "claude", "model": "claude-model"}
     assert "".join(e["delta"] for e in events if e["type"] == "text") == "Hello Ada!"
 
@@ -45,7 +45,7 @@ async def test_tool_round_trip(ctx, backend_mock) -> None:
         text_turn("Created **Draft proposal** for Friday."),
     ])
     events = await collect(agent(ctx, p).run(user("add a task")))
-    assert types(events) == ["start", "text", "status", "tool_call", "tool_result", "text", "text", "done"]
+    assert types(events) == ["start", "text", "status", "tool_call", "tool_result", "text", "text", "run", "done"]
     status = next(e for e in events if e["type"] == "status")
     assert status["text"] == "Creating the task…"
     result = next(e for e in events if e["type"] == "tool_result")
@@ -97,8 +97,8 @@ async def test_destructive_tool_emits_confirm_and_does_not_delete(ctx, backend_m
     delete = backend_mock.delete("/tasks/t1").respond(200, json={"ok": True})
     p = FakeProvider("claude", [tool_turn(("c1", "delete_task", {"taskId": "t1"}))])
     events = await collect(agent(ctx, p).run(user("delete the proposal task")))
-    assert types(events)[-2:] == ["confirm", "done"]
-    confirm = events[-2]
+    assert types(events)[-3:] == ["confirm", "run", "done"]
+    confirm = events[-3]
     assert confirm["name"] == "delete_task" and confirm["input"] == {"taskId": "t1"}
     assert confirm["summary"] == "Delete task “Draft proposal”?"
     assert len(confirm["id"]) == 36
@@ -139,25 +139,25 @@ async def test_rejected_action_acknowledges_without_model_call(ctx, backend_mock
     delete = backend_mock.delete("/tasks/t1").respond(200, json={"ok": True})
     p = FakeProvider("claude", [])
     events = await collect(agent(ctx, p).run(user("delete"), PendingAction("a", "delete_task", {"taskId": "t1"}), ActionDecision("a", False)))
-    assert types(events) == ["text", "done"] and "won't" in events[0]["delta"]
+    assert types(events) == ["text", "run", "done"] and "won't" in events[0]["delta"]
     assert not delete.called and p.calls == []
 
 
 async def test_decision_for_unknown_action_errors(ctx) -> None:
     events = await collect(agent(ctx, FakeProvider()).run(user("x"), PendingAction("a", "delete_task", {"taskId": "t1"}), ActionDecision("b", True)))
-    assert types(events) == ["error", "done"]
+    assert types(events) == ["error", "run", "done"]
 
 
 async def test_cannot_approve_a_non_gated_tool(ctx) -> None:
     events = await collect(agent(ctx, FakeProvider()).run(user("x"), PendingAction("a", "create_task", {"title": "x"}), ActionDecision("a", True)))
-    assert types(events) == ["error", "done"]
+    assert types(events) == ["error", "run", "done"]
 
 
 async def test_fallback_to_next_provider_before_any_text(ctx) -> None:
     first = FakeProvider("claude", [ProviderError("claude", "HTTP 500", status=500)])
     second = FakeProvider("groq", [text_turn("From Groq.")])
     events = await collect(agent(ctx, first, second).run(user("hi")))
-    assert types(events) == ["start", "status", "start", "text", "text", "done"]
+    assert types(events) == ["start", "status", "start", "text", "text", "run", "done"]
     assert events[1] == {"type": "status", "text": "Switching to Groq…"}
     assert events[2]["provider"] == "groq"
 
@@ -175,7 +175,7 @@ async def test_mid_stream_failure_emits_error_and_stops(ctx) -> None:
     first = FakeProvider("claude", [[TextDelta("Partial ans"), ProviderError("claude", "connection reset")]])
     second = FakeProvider("groq", [text_turn("never used")])
     events = await collect(agent(ctx, first, second).run(user("hi")))
-    assert types(events) == ["start", "text", "error", "done"]
+    assert types(events) == ["start", "text", "error", "run", "done"]
     assert second.calls == []
 
 
@@ -183,8 +183,8 @@ async def test_all_providers_failing(ctx) -> None:
     a = FakeProvider("claude", [ProviderError("claude", "429", status=429)])
     b = FakeProvider("groq", [ProviderError("groq", "401", status=401)])
     events = await collect(agent(ctx, a, b).run(user("hi")))
-    assert types(events) == ["start", "status", "start", "error", "done"]
-    assert "unavailable" in events[-2]["message"]
+    assert types(events) == ["start", "status", "start", "error", "run", "done"]
+    assert "unavailable" in events[-3]["message"]
 
 
 async def test_max_steps_stops_the_loop(ctx, backend_mock) -> None:
@@ -193,7 +193,7 @@ async def test_max_steps_stops_the_loop(ctx, backend_mock) -> None:
     events = await collect(agent(ctx, p, max_steps=3).run(user("loop forever")))
     assert len(p.calls) == 3
     assert types(events).count("tool_call") == 3
-    assert events[-2]["type"] == "text" and "continue" in events[-2]["delta"]
+    assert events[-3]["type"] == "text" and "continue" in events[-3]["delta"]
     assert events[-1]["type"] == "done"
 
 
@@ -201,8 +201,8 @@ async def test_session_expired_stops_the_agent(ctx, backend_mock) -> None:
     backend_mock.get("/dashboard").respond(401, json={"statusCode": 401, "message": "Unauthorized"})
     p = FakeProvider("claude", [tool_turn(("c", "get_dashboard", {})), text_turn("unreachable")])
     events = await collect(agent(ctx, p).run(user("status")))
-    assert types(events)[-3:] == ["tool_result", "error", "done"]
-    assert "session expired" in events[-2]["message"].lower()
+    assert types(events)[-4:] == ["tool_result", "error", "run", "done"]
+    assert "session expired" in events[-3]["message"].lower()
     assert len(p.calls) == 1
 
 
@@ -230,7 +230,7 @@ async def test_disconnect_stops_between_steps(ctx, backend_mock) -> None:
 
 async def test_no_user_message_is_an_error(ctx) -> None:
     events = await collect(agent(ctx, FakeProvider()).run([HistoryItem("assistant", "hello")]))
-    assert types(events) == ["error", "done"]
+    assert types(events) == ["error", "run", "done"]
 
 
 def test_history_is_normalised() -> None:

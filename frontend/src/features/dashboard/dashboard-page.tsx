@@ -20,6 +20,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { DashboardData, Task } from '@/types'
 import { BriefingCard } from './briefing-card'
+import { NextActionsCard } from './next-actions-card'
 import { PipelineChart, RevenueChart, TimeChart } from './charts'
 import { StatCard } from './stat-card'
 
@@ -271,6 +272,7 @@ export default function DashboardPage() {
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               {ai && <BriefingCard />}
+              <NextActionsCard ai={ai} />
               <TodayTasks tasks={data.todayTasks} />
               <div className="grid gap-4 md:grid-cols-2">
                 <Card>

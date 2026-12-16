@@ -16,6 +16,7 @@ from ..backend_client import BackendClient
 from ..config import Settings
 from ..errors import BackendError, SessionExpiredError
 from ..providers.base import Provider
+from .cache import RetrievalCache
 from .citations import RefRegistry
 from .embeddings import EmbedderRegistry, QueryEmbeddingCache
 from .llm import LLMHelper
@@ -59,6 +60,7 @@ class RagService:
             half_life_days=settings.rag_recency_half_life_days,
             context_tokens=settings.rag_context_tokens,
         ))
+        self.results_cache = RetrievalCache(ttl=settings.rag_cache_ttl_seconds, size=settings.rag_cache_size)
         self._users: dict[str, tuple[str, float]] = {}
         self._pending: dict[str, asyncio.Task[Any]] = {}
 
@@ -144,11 +146,27 @@ class RagService:
     ) -> RetrievalResult:
         uid = user_id or await self.user_id(backend)
         stale, error = await self.ensure_synced(backend, uid)
+        use_cache = self.settings.rag_cache_ttl_seconds > 0 and not stale
+        bucket = ""
+        if use_cache:
+            started = time.perf_counter()
+            bucket = RetrievalCache.bucket(uid, self.store.version(uid), {
+                **{k: v for k, v in kwargs.items() if v is not None},
+                "day": now.date().isoformat(), "tz": str(tz), "llm": bool(llm is not None and llm.available),
+            })
+            cached = self.results_cache.get(bucket, query)
+            if cached is not None:
+                result, kind = cached
+                result.cache = kind
+                result.timings = {"cache": round((time.perf_counter() - started) * 1000, 2), "total": round((time.perf_counter() - started) * 1000, 2)}
+                return result
         result = await self.retriever.retrieve(uid, query, now=now, tz=tz, llm=llm, **kwargs)
         if stale:
             result.degraded.append("stale_index")
             if error:
                 result.analysis["syncError"] = error
+        if use_cache and not result.degraded:
+            self.results_cache.put(bucket, query, result)
         return result
 
     def stats(self, user_id: str) -> dict[str, Any]:
@@ -181,10 +199,19 @@ class RagContext:
         self.refs = RefRegistry()
         self.boost_entities = set(boost_entities or ())
         self.searches = 0
+        self.cache_hits = 0
+        self.total_ms = 0.0
         self.history_hint: str | None = None
 
     async def search(self, query: str, **kwargs: Any) -> RetrievalResult:
         self.searches += 1
         kwargs.setdefault("boost_entities", self.boost_entities)
         kwargs.setdefault("history_hint", self.history_hint)
-        return await self.service.search(self.backend, query, tz=self.tz, now=self.now, llm=self.llm, **kwargs)
+        started = time.perf_counter()
+        try:
+            result = await self.service.search(self.backend, query, tz=self.tz, now=self.now, llm=self.llm, **kwargs)
+        finally:
+            self.total_ms += (time.perf_counter() - started) * 1000
+        if result.cache:
+            self.cache_hits += 1
+        return result

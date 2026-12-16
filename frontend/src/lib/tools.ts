@@ -7,7 +7,9 @@ interface ToolMeta {
   done: string
   /** Query scopes to invalidate after a successful run. */
   invalidates?: readonly string[]
-  icon: 'read' | 'write' | 'danger' | 'ai' | 'search' | 'timer'
+  icon: 'read' | 'write' | 'danger' | 'ai' | 'search' | 'timer' | 'memory' | 'plan'
+  /** Not listed as a tool step (rendered elsewhere, e.g. the plan card). */
+  hidden?: boolean
 }
 
 const read = (pending: string, done: string): ToolMeta => ({ pending, done, icon: 'read' })
@@ -25,6 +27,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   list_invoices: read('Looking through your invoices', 'Looked through your invoices'),
   get_invoice: read('Opening an invoice', 'Opened an invoice'),
   get_unbilled_time: read('Finding unbilled time', 'Found unbilled time'),
+  get_next_actions: read('Working out your next best actions', 'Worked out your next best actions'),
+  list_memories: { pending: 'Checking what I remember', done: 'Checked what I remember', icon: 'memory' },
   search: { pending: 'Searching your workspace', done: 'Searched your workspace', icon: 'search' },
   search_knowledge: { pending: 'Searching your knowledge base', done: 'Searched your knowledge base', icon: 'search' },
 
@@ -67,6 +71,10 @@ export const TOOL_META: Record<string, ToolMeta> = {
   delete_invoice: { pending: 'Deleting a draft invoice', done: 'Deleted a draft invoice', invalidates: SCOPES.invoices, icon: 'danger' },
   bulk_update_tasks: { pending: 'Updating tasks', done: 'Updated tasks', invalidates: SCOPES.tasks, icon: 'danger' },
 
+  remember: { pending: 'Saving to memory', done: 'Saved to memory', invalidates: SCOPES.memories, icon: 'memory' },
+  forget_memory: { pending: 'Updating my memory', done: 'Forgot a memory', invalidates: SCOPES.memories, icon: 'memory' },
+  update_plan: { pending: 'Planning the steps', done: 'Updated the plan', icon: 'plan', hidden: true },
+
   draft_email: { pending: 'Drafting an email', done: 'Drafted an email', icon: 'ai' },
   plan_day: { pending: 'Planning your day', done: 'Planned your day', icon: 'ai' },
 }
@@ -89,4 +97,8 @@ export function toolInvalidations(name: string): readonly string[] {
 
 export function toolIcon(name: string): ToolMeta['icon'] {
   return TOOL_META[name]?.icon ?? 'read'
+}
+
+export function isHiddenTool(name: string): boolean {
+  return TOOL_META[name]?.hidden === true
 }

@@ -8,6 +8,7 @@ import type {
   InvoiceStatus,
   Invoice,
   KnowledgeDoc,
+  Memory,
   Project,
   Prospect,
   Task,
@@ -57,6 +58,7 @@ export interface MockDb {
   invoices: InvoiceRow[]
   conversations: Conversation[]
   messages: ChatMessage[]
+  memories: Memory[]
   lastSyncedAt: string
 }
 
@@ -194,5 +196,11 @@ export function seed(): MockDb {
     inv('i5', `INV-${year}-0005`, 'draft', 'p9', null, 0, 14, [['Customer portal: discovery workshop', 1, 1200]]),
   ]
 
-  return { user, tasks, prospects, activities, followUps, projects, time, docs, invoices, conversations, messages, lastSyncedAt: iso(-3600_000) }
+  const memories: Memory[] = [
+    { id: 'mem1', content: 'Keep client emails short and sign them “Alex”.', category: 'style', source: 'user', pinned: true, createdAt: iso(-20 * DAY), updatedAt: iso(-20 * DAY) },
+    { id: 'mem2', content: 'Invoices go out on the 1st of each month, net 14.', category: 'preference', source: 'user', pinned: false, createdAt: iso(-18 * DAY), updatedAt: iso(-18 * DAY) },
+    { id: 'mem3', content: 'Acme Corp needs a phased timeline in every proposal.', category: 'client', source: 'agent', pinned: false, createdAt: iso(-6 * DAY), updatedAt: iso(-6 * DAY) },
+  ]
+
+  return { user, tasks, prospects, activities, followUps, projects, time, docs, invoices, conversations, messages, memories, lastSyncedAt: iso(-3600_000) }
 }

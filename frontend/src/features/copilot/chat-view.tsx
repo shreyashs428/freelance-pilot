@@ -1,15 +1,19 @@
-import { ArrowDown, Sparkles } from 'lucide-react'
+import { ArrowDown, Sparkles, Target } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Skeleton } from '@/components/ui'
+import { useNextActions } from '@/features/ai/hooks'
 import { SUGGESTED_PROMPTS } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import { useChatStore } from './chat-store'
 import { ChatInput } from './chat-input'
 import { MessageBubble } from './message-bubble'
+import { buildSuggestions } from './suggestions'
 import { useCopilotContext } from './use-copilot-context'
 
 function EmptyChat({ onPick, compact }: { onPick: (prompt: string) => void; compact?: boolean }) {
+  const next = useNextActions(6)
+  const suggestions = useMemo(() => buildSuggestions(next.data?.items, SUGGESTED_PROMPTS), [next.data])
   return (
     <div className={cn('flex h-full flex-col items-center justify-center text-center', compact ? 'px-4 py-6' : 'px-6 py-10')}>
       <motion.div
@@ -24,7 +28,7 @@ function EmptyChat({ onPick, compact }: { onPick: (prompt: string) => void; comp
       <h2 className={cn('font-semibold tracking-tight', compact ? 'text-base' : 'text-xl')}>How can I help today?</h2>
       <p className="mt-1 max-w-sm text-[13px] text-fg-muted">I can plan your day, analyse your pipeline, draft emails, and create or update tasks — grounded in your own notes and documents.</p>
       <div className={cn('mt-6 grid w-full gap-2', compact ? 'max-w-sm' : 'max-w-xl sm:grid-cols-2')}>
-        {SUGGESTED_PROMPTS.map((s, i) => (
+        {suggestions.map((s, i) => (
           <motion.button
             key={s.title}
             type="button"
@@ -34,7 +38,10 @@ function EmptyChat({ onPick, compact }: { onPick: (prompt: string) => void; comp
             onClick={() => onPick(s.prompt)}
             className="rounded-xl border border-border bg-surface p-3 text-left text-[13px] shadow-soft transition-colors hover:border-accent/40 hover:shadow-glow"
           >
-            <span className="font-medium text-fg">{s.title}</span>
+            <span className="flex items-center gap-1.5 font-medium text-fg">
+              {s.live && <Target className="size-3.5 shrink-0 text-accent" aria-label="From your data" />}
+              <span className="truncate">{s.title}</span>
+            </span>
             <span className="mt-0.5 line-clamp-1 block text-xs text-fg-subtle">{s.prompt}</span>
           </motion.button>
         ))}

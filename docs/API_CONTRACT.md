@@ -77,8 +77,9 @@ TimeEntry { id, description: string|null, taskId: string|null, taskTitle: string
   startedAt, endedAt: string|null /* null = running */, minutes: number, billable: boolean,
   invoiceId: string|null, invoiceNumber: string|null /* set once billed on an invoice; billed entries are locked */, createdAt }
 
-Conversation { id, title, createdAt, updatedAt }
-ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, events: AgentEvent[] /* tool calls etc. for assistant msgs */, createdAt }
+Conversation { id, title, titleSource: 'auto'|'ai'|'user' /* Round 2 */, createdAt, updatedAt }
+ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, events: AgentEvent[] /* tool calls etc. for assistant msgs */,
+              run: RunStats|null /* Round 2, assistant only */, feedback: 'up'|'down'|null /* Round 2 */, createdAt }
 ```
 
 ## Backend REST (`/api`)
@@ -130,6 +131,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `POST /api/time-entries/stop` → `TimeEntry | null`
 
 ### Dashboard & search
+- `GET /api/dashboard/next-actions?limit=1..20` (default 8) → `NextActions` (Round 2, see below; works without AI)
 - `GET /api/dashboard` →
 ```ts
 {
@@ -152,6 +154,10 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `GET /api/ai/conversations` → `Conversation[]` (newest first)
 - `GET /api/ai/conversations/:id` → `Conversation & { messages: ChatMessage[] }`
 - `DELETE /api/ai/conversations/:id` → `{ ok: true }`
+- `PATCH /api/ai/conversations/:id` `{ title }` → `Conversation` (Round 2; sets `titleSource: 'user'`, never overwritten by generated titles)
+- `PATCH /api/ai/messages/:id/feedback` `{ feedback: 'up'|'down'|null }` → `ChatMessage` (Round 2; assistant messages only, else `404`)
+- `GET /api/ai/usage?days=1..90` (default 30) → `AiUsage` (Round 2)
+- `GET|POST|PATCH|DELETE /api/ai/memories…` — long-term memory (Round 2, see below)
 - `POST /api/ai/chat` → **Server-Sent Events** (`text/event-stream`). Body:
   `{ conversationId?: string, message?: string, action?: { id: string, approved: boolean }, context?: { page?: string, entityType?: 'task'|'prospect'|'project', entityId?: string } }`
   Either `message` (a new user turn) or `action` (answer to a pending confirmation) is required.
@@ -159,7 +165,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `POST /api/ai/briefing` → `{ greeting: string, summary: string, focus: { title: string, reason: string, taskId?: string, prospectId?: string }[], warnings: string[] }`
 - `POST /api/ai/tasks/:id/breakdown` `{ create?: boolean }` → `{ subtasks: { title: string, estimateMinutes: number }[], created: Task[] }`
 - `POST /api/ai/draft-email` `{ prospectId, purpose: 'follow_up'|'proposal'|'intro'|'thank_you'|'custom', notes? }` → `{ subject: string, body: string }`
-- All AI routes return `503 { statusCode: 503, message: 'AI is not configured', error: 'AI_DISABLED' }` when AI is off.
+- All AI routes that call a model return `503 { statusCode: 503, message: 'AI is not configured', error: 'AI_DISABLED' }` when AI is off. Routes over stored data (conversations, feedback, usage, memories) always work.
 
 ## Agent event stream (SSE)
 
@@ -167,16 +173,20 @@ Each event is one line `data: <json>\n\n`. The backend forwards the AI service's
 
 ```ts
 type AgentEvent =
- | { type: 'conversation', conversationId: string }            // backend only, first event
+ | { type: 'conversation', conversationId: string, messageId: string } // backend only, first event; messageId = id the assistant message will be stored under (Round 2)
  | { type: 'start', provider: string, model: string }
  | { type: 'status', text: string }                            // short progress line, e.g. "Looking at your pipeline…"
  | { type: 'text', delta: string }                             // assistant text, streamed
  | { type: 'tool_call', id: string, name: string, input: object }
- | { type: 'tool_result', id: string, name: string, ok: boolean, summary: string, data?: any }
+ | { type: 'tool_result', id: string, name: string, ok: boolean, summary: string, data?: any, durationMs?: number /* Round 2 */ }
  | { type: 'confirm', id: string, name: string, input: object, summary: string } // destructive step waiting for the user; stream ends after this
+ | { type: 'plan', steps: PlanStep[] }                        // Round 2: the agent's plan, re-sent in full on every update
+ | { type: 'title', title: string }                           // Round 2: generated conversation title (first turn only)
+ | ({ type: 'run' } & RunStats)                               // Round 2: run telemetry, always the last event before `done`
  | { type: 'error', message: string }
  | { type: 'done' }
 ```
+See "Agent depth (Round 2)" below for `PlanStep` and `RunStats`.
 
 ## AI service (internal, `http://localhost:8000`)
 
@@ -306,4 +316,68 @@ Unbilled time = billable, finished entries with `minutes > 0` and no `invoiceId`
 - `create_invoice { projectId?, prospectId?, includeUnbilledTime?, from?, to?, items?, clientName?, clientCompany?, clientEmail?, issueDate?, dueDate?, taxRate?, discount?, notes? }` — creates a **draft**; with a project/client scope and no items it bills the unbilled time.
 - `update_invoice_status { invoiceId, status: 'draft'|'sent'|'paid', paidAt?: 'YYYY-MM-DD' | ISO-8601 }` (a bare date means noon in the user's timezone)
 - `delete_invoice { invoiceId }` — needs confirmation; drafts only.
+
+---
+
+## Agent depth (Round 2)
+
+### Entities
+```ts
+PlanStep { id: 's1'…'s8', title: string /* ≤120 chars */, status: 'pending'|'in_progress'|'done'|'skipped' }
+
+RunStats {
+  provider: string|null, model: string|null, steps: number /* model turns */,
+  inputTokens, outputTokens, cacheReadTokens: number,
+  latencyMs: number, firstTokenMs: number|null,
+  toolsOffered: number|null, toolSelection: 'auto'|'fallback'|null,   // dynamic tool selection
+  tools: { id, name, ok: boolean, ms: number }[],
+  retrieval: { searches, cacheHits, ms },
+  guardrails: { flagged: number /* untrusted texts with injection signals, fenced */, blocked: number /* write calls with ungrounded ids */, signals: string[] },
+  memory: { used: number /* memories put in the prompt */, saved: number },
+  plan: boolean, outcome: 'ok'|'error'|'confirm'|'stopped'
+}
+
+Memory { id, content: string /* 3-500 chars */, category: 'preference'|'fact'|'client'|'style'|'other', source: 'user'|'agent', pinned: boolean, createdAt, updatedAt }
+
+NextAction {
+  id: '<kind>:<entityId>', kind: 'stop_long_timer'|'chase_invoice'|'overdue_follow_up'|'overdue_task'|'send_draft_invoice'|'bill_unbilled_time'|'revive_cold_deal'|'project_deadline',
+  priority: 'high'|'medium'|'low' /* score ≥70 / ≥50 / else */, score: number /* 0-100 */, title: string, reason: string,
+  entity: { type: 'invoice'|'prospect'|'task'|'project'|'time_entry', id, name } | null,
+  href: string /* app route */, prompt: string /* ready-made copilot request */
+}
+NextActions { generatedAt: ISO, items: NextAction[] /* score desc, one per entity */ }
+
+AiUsage {
+  days, from: ISO, runs, conversations, inputTokens, outputTokens, cacheReadTokens,
+  avgLatencyMs, p95LatencyMs, avgFirstTokenMs: number|null, avgSteps, errorRate /* 0-100 */, toolCalls, toolErrors,
+  feedback: { up, down }, retrieval: { searches, cacheHits, cacheHitRate /* 0-100 */ },
+  guardrails: { flagged, blocked }, memory: { used, saved },
+  byProvider: { provider, runs, inputTokens, outputTokens, avgLatencyMs }[],
+  topTools: { name, calls, errors, avgMs }[] /* max 8 */,
+  byDay: { date: 'YYYY-MM-DD', runs, tokens }[] /* every day of the window, user's timezone */
+}
+```
+
+### Memory routes
+- `GET /api/ai/memories?q=&category=` → `Memory[]` (pinned first, then most recently updated)
+- `POST /api/ai/memories` `{ content, category?, source?, pinned? }` → `Memory & { created: boolean }` — `201` when new, `200` when an identical memory (case/whitespace/trailing punctuation-insensitive) already existed (it is refreshed). `400` for content that looks like a secret (passwords, API keys, card numbers, private keys, JWTs). At most 200 memories per user: the oldest unpinned one is dropped.
+- `PATCH /api/ai/memories/:id` `{ content?, category?, pinned? }` → `Memory` (`400` if the new content duplicates another memory)
+- `DELETE /api/ai/memories/:id` → `{ ok: true }` · `DELETE /api/ai/memories` → `{ ok: true, deleted: number }`
+
+### Chat persistence
+- The backend stores the `run` event (sanitised, bounded) on the assistant message as `run`, not in `events`; `plan` events are stored in `events` so history shows the final plan.
+- A `title` event sets the conversation title unless the user renamed it (`titleSource: 'user'`); generated titles get `titleSource: 'ai'`.
+
+### AI service behaviour
+- **Memory**: each turn loads `GET /ai/memories`, ranks them (pinned first, then relevance to the last two user messages, category priors; ≤10 memories / ~1.8k chars) and puts them in the system prompt inside `<memory id=… category=…>` fences. Best effort: no memories when the route fails.
+- **Planning**: multi-step requests (heuristic) get a nudge to call `update_plan` first; the tool emits `plan` events.
+- **Tool selection** (`AGENT_TOOL_SELECTION=auto|all`, default `auto`): BM25 over tool names, trigger words and descriptions picks ~10 relevant tools plus a fixed core set, dependencies (e.g. `create_invoice` → `get_unbilled_time`) and tools for the open record; vague follow-ups fall back to all tools. Scripted eval: `python -m app.evals` (45 scenarios; recall 100%, ~17 of 43 tools offered).
+- **Guardrails** (`AGENT_GUARDRAILS`, default on): tool results, passages and memories are scanned for prompt-injection signals, defanged (fake delimiters / chat-template tokens / role lines) and fenced; flagged tool results carry a `securityNote`. Write and confirmation tools may only target UUIDs seen in this run (tool results, the open record, the conversation, memories) — others fail with an error telling the model to look the record up, before any backend call or confirmation.
+- **Titles** (`AGENT_AUTO_TITLE`, default on): on the first turn a cheap provider writes a 3-6 word title concurrently with the answer (heuristic fallback).
+- **Retrieval cache** (`RAG_CACHE_TTL_SECONDS`=180, `RAG_CACHE_SIZE`=512): per user and index version (any re-index or sync change invalidates), keyed by normalised query stems; near-duplicate queries (Jaccard ≥ 0.85 over ≥3 stems) hit too. Degraded (keyword-only) results are never cached. Search results include `cache: 'hit'|'near'|null`.
+
+### New agent tools
+- Read: `get_next_actions { limit? }` (calls `GET /dashboard/next-actions`), `list_memories { q?, category? }`
+- Write: `remember { content, category? }` (source `agent`), `forget_memory { memoryId }`
+- Meta (no backend call): `update_plan { steps: { title, status? }[] }` → emits `plan`
 

@@ -10,22 +10,25 @@ from app.tools.validation import validate
 
 CONTRACT_READ = {"get_dashboard", "list_tasks", "get_task", "list_prospects", "get_prospect", "list_follow_ups", "list_projects", "list_time_entries", "search",
                  "search_knowledge",  # "Knowledge base + RAG (added)" section of the contract
-                 "get_receivables", "list_invoices", "get_invoice", "get_unbilled_time"}  # "Invoices (added)" section
+                 "get_receivables", "list_invoices", "get_invoice", "get_unbilled_time",  # "Invoices (added)" section
+                 "get_next_actions", "list_memories"}  # "Agent memory, planning and next actions (Round 2)" section
 CONTRACT_WRITE = {"create_task", "update_task", "complete_task", "create_subtasks", "create_prospect", "update_prospect", "move_prospect_stage",
                   "log_activity", "schedule_follow_up", "complete_follow_up", "create_project", "update_project", "start_timer", "stop_timer", "log_time",
-                  "create_invoice", "update_invoice_status"}
+                  "create_invoice", "update_invoice_status", "remember", "forget_memory"}
 CONTRACT_CONFIRM = {"delete_task", "delete_prospect", "delete_project", "bulk_update_tasks", "delete_invoice"}
 CONTRACT_LLM = {"draft_email", "plan_day"}
+CONTRACT_META = {"update_plan"}
 
 
 def test_registry_matches_contract_exactly() -> None:
-    assert set(REGISTRY) == CONTRACT_READ | CONTRACT_WRITE | CONTRACT_CONFIRM | CONTRACT_LLM
+    assert set(REGISTRY) == CONTRACT_READ | CONTRACT_WRITE | CONTRACT_CONFIRM | CONTRACT_LLM | CONTRACT_META
 
 
 def test_confirmation_flags() -> None:
     assert {n for n, t in REGISTRY.items() if t.requires_confirmation} == CONTRACT_CONFIRM
     assert all(REGISTRY[n].confirm_summary is not None for n in CONTRACT_CONFIRM)
     assert {n for n, t in REGISTRY.items() if t.kind == "read"} == CONTRACT_READ
+    assert {n for n, t in REGISTRY.items() if t.kind == "meta"} == CONTRACT_META
 
 
 def _walk(schema: dict[str, Any], path: str) -> None:

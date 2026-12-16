@@ -12,10 +12,14 @@ import type {
   InvoiceSummary,
   KnowledgeDoc,
   KnowledgeDocSummary,
+  Memory,
+  NextAction,
+  PlanStep,
   Project,
   Prospect,
   ProspectStage,
   RetrievedChunk,
+  RunStats,
   SourceItem,
   Task,
   TimeEntry,
@@ -52,6 +56,7 @@ function load(): MockDb {
 /** Bring a db saved by an older build up to the current shape. */
 function migrate(d: MockDb): MockDb {
   d.invoices ??= []
+  d.memories ??= []
   d.user = { ...DEMO_BILLING, ...d.user }
   for (const e of d.time) e.invoiceId ??= null
   return d
@@ -398,6 +403,27 @@ function retrieve(query: string, k = 6, sourceTypes?: string[]): RetrievedChunk[
 const toSources = (chunks: RetrievedChunk[]): SourceItem[] =>
   chunks.map((c, i) => ({ ref: i + 1, title: c.title, sourceType: c.sourceType, entityId: c.entityId, snippet: c.text.slice(0, 160), score: c.score, prospectId: (c.metadata.prospectId as string | null | undefined) ?? null }))
 
+// ── Next best actions (simplified version of the backend rules) ────────────
+function nextActions(): NextAction[] {
+  const out: NextAction[] = []
+  const prio = (score: number): NextAction['priority'] => (score >= 70 ? 'high' : score >= 50 ? 'medium' : 'low')
+  for (const r of db.invoices.map(viewInvoice).filter((i) => i.status === 'overdue')) {
+    const score = Math.min(95, 70 + r.daysOverdue)
+    out.push({ id: `chase_invoice:${r.id}`, kind: 'chase_invoice', priority: prio(score), score, title: `Chase ${r.number} (${r.clientName})`, reason: `${r.daysOverdue} days overdue · ${r.total} ${r.currency} outstanding`, entity: { type: 'invoice', id: r.id, name: r.number }, href: `/invoices/${r.id}`, prompt: `Draft a friendly payment reminder for invoice ${r.number} to ${r.clientName}.` })
+  }
+  for (const t of db.tasks.filter((t) => !t.parentId && t.status !== 'done' && t.dueDate && t.dueDate < today())) {
+    const days = daysBetween(t.dueDate!, today())
+    const score = Math.min(85, 55 + days * 3 + (t.priority === 'urgent' ? 10 : t.priority === 'high' ? 5 : 0))
+    out.push({ id: `overdue_task:${t.id}`, kind: 'overdue_task', priority: prio(score), score, title: `Finish or reschedule “${t.title}”`, reason: `${days} ${days === 1 ? 'day' : 'days'} overdue`, entity: { type: 'task', id: t.id, name: t.title }, href: '/tasks', prompt: `Help me deal with my overdue task “${t.title}”: finish it today or suggest a realistic new due date.` })
+  }
+  for (const p of db.prospects.filter((p) => !['won', 'lost', 'lead'].includes(p.stage) && p.lastContactedAt && Date.now() - new Date(p.lastContactedAt).getTime() > 10 * DAY)) {
+    const days = Math.round((Date.now() - new Date(p.lastContactedAt!).getTime()) / DAY)
+    const score = Math.min(75, 40 + days + (p.stage === 'proposal' || p.stage === 'negotiation' ? 10 : 0))
+    out.push({ id: `revive_cold_deal:${p.id}`, kind: 'revive_cold_deal', priority: prio(score), score, title: `Re-engage ${p.name}`, reason: `${p.stage} · no contact for ${days} days`, entity: { type: 'prospect', id: p.id, name: p.name }, href: `/prospects/${p.id}`, prompt: `${p.name} has gone quiet for ${days} days. Draft a short check-in email and schedule a follow-up.` })
+  }
+  return out.sort((a, b) => b.score - a.score)
+}
+
 // ── Agent chat (scripted SSE) ────────────────────────────────────────────────
 const pendingActions = new Map<string, { name: string; input: Record<string, unknown> }>()
 
@@ -422,6 +448,17 @@ async function* agentScript(body: { conversationId?: string; message?: string; a
   }
 
   const msg = (body.message ?? '').toLowerCase()
+  if (msg.startsWith('remember')) {
+    const content = (body.message ?? '').replace(/^remember( that)?:?\s*/i, '').trim()
+    const id = newId('tc')
+    yield { type: 'tool_call', id, name: 'remember', input: { content, category: 'preference' } }
+    yield { pause: 300 }
+    const existing = db.memories.find((m) => m.content.toLowerCase() === content.toLowerCase())
+    if (!existing && content) db.memories.unshift({ id: newId('mem'), content, category: 'preference', source: 'agent', pinned: false, createdAt: iso(), updatedAt: iso() })
+    yield { type: 'tool_result', id, name: 'remember', ok: !!content, summary: content ? `Saved to memory: “${content}”` : 'Nothing to remember' }
+    yield* say(content ? `Got it — I’ll remember that ${content.charAt(0).toLowerCase()}${content.slice(1)}` : 'What should I remember?')
+    return
+  }
   if (msg.includes('fail')) {
     yield { type: 'status', text: 'Thinking…' }
     yield { pause: 400 }
@@ -486,7 +523,13 @@ async function* agentScript(body: { conversationId?: string; message?: string; a
     yield* say(`Here’s a draft for **${lead?.name}** — I haven’t sent anything:\n\n> **Subject:** Next steps on the ${lead?.company ?? ''} project\n>\n> Hi ${lead?.name.split(' ')[0]},\n>\n> Thanks again for the great conversation. I’ve put together the revised scope with a phased timeline — happy to walk you through it this week.\n>\n> Best,\n> ${db.user.name.split(' ')[0]}`)
     return
   }
-  // Default: plan my day
+  // Default: plan my day (multi-step → the agent shows its plan first)
+  const planId = newId('tc')
+  const plan = (statuses: PlanStep['status'][]): PlanStep[] =>
+    ['Check today’s tasks and follow-ups', 'Look for promises in your notes', 'Order the day'].map((title, i) => ({ id: `s${i + 1}`, title, status: statuses[i] }))
+  yield { type: 'tool_call', id: planId, name: 'update_plan', input: {} }
+  yield { type: 'tool_result', id: planId, name: 'update_plan', ok: true, summary: 'Plan: 0/3 done' }
+  yield { type: 'plan', steps: plan(['in_progress', 'pending', 'pending']) }
   yield { type: 'status', text: 'Reviewing your day…' }
   const ids = [newId('tc'), newId('tc')]
   yield { type: 'tool_call', id: ids[0], name: 'get_dashboard', input: {} }
@@ -496,11 +539,13 @@ async function* agentScript(body: { conversationId?: string; message?: string; a
   yield { type: 'tool_result', id: ids[0], name: 'get_dashboard', ok: true, summary: `${d.tasks.dueToday} due today, ${d.tasks.overdue} overdue` }
   yield { pause: 250 }
   yield { type: 'tool_result', id: ids[1], name: 'list_follow_ups', ok: true, summary: `${d.followUps.upcoming.length} pending follow-ups` }
+  yield { type: 'plan', steps: plan(['done', 'in_progress', 'pending']) }
   // Simulate a provider fallback: a second `start` must not create a new bubble.
   yield { type: 'start', provider: 'mock-fallback', model: 'mock-agent-2' }
   const chunks = retrieve('acme sow promised', 1)
   yield { type: 'sources', items: toSources(chunks) }
   const todo = d.todayTasks.filter((t) => t.status !== 'done')
+  yield { type: 'plan', steps: plan(['done', 'done', 'done']) }
   yield* say(
     `Here’s a focused plan for today:\n\n${todo.map((t, i) => `${i + 1}. **${t.title}**${t.dueDate && t.dueDate < today() ? ' — overdue' : ''}`).join('\n') || '1. No tasks due — great day to prospect.'}\n\n**Follow-ups:** ${d.followUps.upcoming.slice(0, 2).map((f) => `${f.title} (${f.prospectName})`).join('; ') || 'none'}.\n\nRemember you promised Acme the revised SOW [1]. Block deep work for the chart components after lunch.`,
   )
@@ -517,19 +562,30 @@ async function* say(text: string): AsyncGenerator<AgentEvent | { pause: number }
 function chatStream(body: { conversationId?: string; message?: string; action?: { id: string; approved: boolean } }, signal?: AbortSignal | null) {
   const enc = new TextEncoder()
   let convId = body.conversationId && db.conversations.some((c) => c.id === body.conversationId) ? body.conversationId : undefined
+  const firstTurn = !convId
   if (!convId) {
     convId = newId('c')
-    db.conversations.unshift({ id: convId, title: (body.message ?? 'New chat').slice(0, 60), createdAt: iso(), updatedAt: iso() })
+    db.conversations.unshift({ id: convId, title: (body.message ?? 'New chat').slice(0, 60), titleSource: 'auto', createdAt: iso(), updatedAt: iso() })
   }
   const conversationId = convId
+  const messageId = newId('m')
   if (body.message) db.messages.push({ id: newId('m'), conversationId, role: 'user', content: body.message, events: [], createdAt: iso() })
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const events: AgentEvent[] = []
       let content = ''
+      let run: RunStats | null = null
+      const started = performance.now()
+      let firstToken: number | null = null
+      let provider = 'mock'
+      let model = 'mock-agent-1'
+      const toolStarts = new Map<string, number>()
+      const tools: RunStats['tools'] = []
+      let outcome: RunStats['outcome'] = 'ok'
+      let planned = false
       const send = (e: AgentEvent) => controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`))
       try {
-        send({ type: 'conversation', conversationId })
+        send({ type: 'conversation', conversationId, messageId })
         controller.enqueue(enc.encode(': keep-alive\n\n'))
         for await (const step of agentScript(body)) {
           if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -537,17 +593,57 @@ function chatStream(body: { conversationId?: string; message?: string; action?: 
             await sleep(step.pause)
             continue
           }
-          if (step.type === 'text') content += step.delta
-          else events.push(step)
+          if (step.type === 'text') {
+            content += step.delta
+            firstToken ??= performance.now() - started
+          } else events.push(step)
+          if (step.type === 'start') {
+            provider = step.provider
+            model = step.model
+          } else if (step.type === 'tool_call') toolStarts.set(step.id, performance.now())
+          else if (step.type === 'tool_result') {
+            const ms = Math.round(performance.now() - (toolStarts.get(step.id) ?? performance.now()))
+            tools.push({ id: step.id, name: step.name, ok: step.ok, ms })
+            send({ ...step, durationMs: ms })
+            continue
+          } else if (step.type === 'confirm') outcome = 'confirm'
+          else if (step.type === 'error') outcome = 'error'
+          else if (step.type === 'plan') planned = true
           send(step)
         }
+        if (firstTurn && body.message) {
+          const title = body.message.replace(/[?.!]+$/, '').split(/\s+/).slice(0, 6).join(' ')
+          const conv = db.conversations.find((c) => c.id === conversationId)
+          if (conv && conv.titleSource !== 'user') Object.assign(conv, { title: title.charAt(0).toUpperCase() + title.slice(1), titleSource: 'ai' })
+          send({ type: 'title', title: conv?.title ?? title })
+        }
+        const words = content.split(/\s+/).length
+        run = {
+          provider,
+          model,
+          steps: tools.length ? 2 : 1,
+          inputTokens: 1800 + tools.length * 450,
+          outputTokens: Math.round(words * 1.3),
+          cacheReadTokens: 1200,
+          latencyMs: Math.round(performance.now() - started),
+          firstTokenMs: firstToken === null ? null : Math.round(firstToken),
+          toolsOffered: 14,
+          toolSelection: 'auto',
+          tools,
+          retrieval: { searches: tools.filter((t) => t.name === 'search_knowledge').length, cacheHits: 0, ms: 0 },
+          guardrails: { flagged: 0, blocked: 0, signals: [] },
+          memory: { used: Math.min(3, db.memories.length), saved: tools.filter((t) => t.name === 'remember' && t.ok).length },
+          plan: planned,
+          outcome,
+        }
+        send({ type: 'run', ...run })
         send({ type: 'done' })
         events.push({ type: 'done' })
         controller.close()
       } catch (e) {
         controller.error(e)
       } finally {
-        db.messages.push({ id: newId('m'), conversationId, role: 'assistant', content, events, createdAt: iso() })
+        db.messages.push({ id: messageId, conversationId, role: 'assistant', content, events, run, feedback: null, createdAt: iso() })
         const conv = db.conversations.find((c) => c.id === conversationId)
         if (conv) conv.updatedAt = iso()
         save()
@@ -939,6 +1035,7 @@ on('DELETE', '/invoices/:id', ({ params }) => {
 
 // Dashboard & search
 on('GET', '/dashboard', () => json(dashboard()))
+on('GET', '/dashboard/next-actions', ({ query }) => json({ generatedAt: iso(), items: nextActions().slice(0, Number(query.get('limit') ?? 8)) }))
 on('GET', '/search', ({ query }) => {
   const q = query.get('q') ?? ''
   return json({
@@ -993,6 +1090,109 @@ on('GET', '/ai/conversations', () => json([...db.conversations].sort((a, b) => b
 on('GET', '/ai/conversations/:id', ({ params }) => {
   const c = db.conversations.find((x) => x.id === params[0])
   return c ? json({ ...c, messages: db.messages.filter((m) => m.conversationId === c.id) }) : error(404, 'Conversation not found')
+})
+on('PATCH', '/ai/conversations/:id', ({ params, body }) => {
+  const c = db.conversations.find((x) => x.id === params[0])
+  if (!c) return error(404, 'Conversation not found')
+  const title = String(body.title ?? '').trim()
+  if (!title) return error(400, 'title should not be empty')
+  Object.assign(c, { title: title.slice(0, 200), titleSource: 'user', updatedAt: iso() })
+  return json(c)
+})
+on('PATCH', '/ai/messages/:id/feedback', ({ params, body }) => {
+  const m = db.messages.find((x) => x.id === params[0] && x.role === 'assistant')
+  if (!m) return error(404, 'Message not found')
+  m.feedback = body.feedback === 'up' || body.feedback === 'down' ? body.feedback : null
+  return json({ id: m.id, feedback: m.feedback })
+})
+on('GET', '/ai/usage', ({ query }) => {
+  const days = Number(query.get('days') ?? 30)
+  const from = Date.now() - days * DAY
+  const rows = db.messages.filter((m) => m.role === 'assistant' && m.run && new Date(m.createdAt).getTime() >= from)
+  const runs = rows.map((m) => m.run!)
+  const lat = runs.map((r) => r.latencyMs).sort((a, b) => a - b)
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0)
+  const toolMap = new Map<string, { calls: number; errors: number; ms: number[] }>()
+  for (const t of runs.flatMap((r) => r.tools)) {
+    const e = toolMap.get(t.name) ?? { calls: 0, errors: 0, ms: [] }
+    e.calls++
+    if (!t.ok) e.errors++
+    e.ms.push(t.ms)
+    toolMap.set(t.name, e)
+  }
+  const byDay = Array.from({ length: days }, (_, i) => isoDate(i - days + 1)).map((date) => {
+    const day = rows.filter((m) => m.createdAt.slice(0, 10) === date)
+    return { date, runs: day.length, tokens: day.reduce((s, m) => s + m.run!.inputTokens + m.run!.outputTokens, 0) }
+  })
+  const searches = runs.reduce((s, r) => s + r.retrieval.searches, 0)
+  const cacheHits = runs.reduce((s, r) => s + r.retrieval.cacheHits, 0)
+  const ttft = runs.map((r) => r.firstTokenMs).filter((v): v is number => v !== null)
+  return json({
+    days,
+    from: isoDate(-days + 1),
+    runs: runs.length,
+    conversations: new Set(rows.map((m) => m.conversationId)).size,
+    inputTokens: runs.reduce((s, r) => s + r.inputTokens, 0),
+    outputTokens: runs.reduce((s, r) => s + r.outputTokens, 0),
+    cacheReadTokens: runs.reduce((s, r) => s + r.cacheReadTokens, 0),
+    avgLatencyMs: avg(lat),
+    p95LatencyMs: lat.length ? lat[Math.min(lat.length - 1, Math.ceil(lat.length * 0.95) - 1)] : 0,
+    avgFirstTokenMs: ttft.length ? avg(ttft) : null,
+    avgSteps: runs.length ? Math.round((runs.reduce((s, r) => s + r.steps, 0) / runs.length) * 10) / 10 : 0,
+    errorRate: runs.length ? Math.round((runs.filter((r) => r.outcome === 'error').length / runs.length) * 100) : 0,
+    toolCalls: [...toolMap.values()].reduce((s, t) => s + t.calls, 0),
+    toolErrors: [...toolMap.values()].reduce((s, t) => s + t.errors, 0),
+    feedback: { up: rows.filter((m) => m.feedback === 'up').length, down: rows.filter((m) => m.feedback === 'down').length },
+    retrieval: { searches, cacheHits, cacheHitRate: searches ? Math.round((cacheHits / searches) * 100) : 0 },
+    guardrails: { flagged: runs.reduce((s, r) => s + r.guardrails.flagged, 0), blocked: runs.reduce((s, r) => s + r.guardrails.blocked, 0) },
+    memory: { used: runs.reduce((s, r) => s + r.memory.used, 0), saved: runs.reduce((s, r) => s + r.memory.saved, 0) },
+    byProvider: [...new Set(runs.map((r) => r.provider ?? 'unknown'))].map((provider) => {
+      const rs = runs.filter((r) => (r.provider ?? 'unknown') === provider)
+      return { provider, runs: rs.length, inputTokens: rs.reduce((s, r) => s + r.inputTokens, 0), outputTokens: rs.reduce((s, r) => s + r.outputTokens, 0), avgLatencyMs: avg(rs.map((r) => r.latencyMs)) }
+    }),
+    topTools: [...toolMap.entries()].map(([name, t]) => ({ name, calls: t.calls, errors: t.errors, avgMs: avg(t.ms) })).sort((a, b) => b.calls - a.calls).slice(0, 8),
+    byDay,
+  })
+})
+on('GET', '/ai/memories', ({ query }) => {
+  const q = (query.get('q') ?? '').toLowerCase()
+  const cat = query.get('category')
+  const list = db.memories
+    .filter((m) => (!q || m.content.toLowerCase().includes(q)) && (!cat || m.category === cat))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt))
+  return json(list)
+})
+on('POST', '/ai/memories', ({ body }) => {
+  const content = String(body.content ?? '').replace(/\s+/g, ' ').trim()
+  if (content.length < 3) return error(400, 'content must be longer than or equal to 3 characters')
+  if (/password|\b\d{13,19}\b/i.test(content)) return error(400, 'Memories can’t store passwords, keys or card numbers.')
+  const existing = db.memories.find((m) => m.content.toLowerCase() === content.toLowerCase())
+  if (existing) {
+    existing.updatedAt = iso()
+    return json({ ...existing, created: false })
+  }
+  const m: Memory = { id: newId('mem'), content, category: (body.category as Memory['category']) ?? 'fact', source: body.source === 'agent' ? 'agent' : 'user', pinned: body.pinned === true, createdAt: iso(), updatedAt: iso() }
+  db.memories.unshift(m)
+  return json({ ...m, created: true }, 201)
+})
+on('PATCH', '/ai/memories/:id', ({ params, body }) => {
+  const m = db.memories.find((x) => x.id === params[0])
+  if (!m) return error(404, 'Memory not found')
+  if (typeof body.content === 'string') m.content = body.content.trim()
+  if (typeof body.category === 'string') m.category = body.category as Memory['category']
+  if (typeof body.pinned === 'boolean') m.pinned = body.pinned
+  m.updatedAt = iso()
+  return json(m)
+})
+on('DELETE', '/ai/memories/:id', ({ params }) => {
+  const before = db.memories.length
+  db.memories = db.memories.filter((m) => m.id !== params[0])
+  return before === db.memories.length ? error(404, 'Memory not found') : ok()
+})
+on('DELETE', '/ai/memories', () => {
+  const deleted = db.memories.length
+  db.memories = []
+  return json({ ok: true, deleted })
 })
 on('DELETE', '/ai/conversations/:id', ({ params }) => {
   db.conversations = db.conversations.filter((c) => c.id !== params[0])

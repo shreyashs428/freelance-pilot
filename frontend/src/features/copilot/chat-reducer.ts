@@ -1,5 +1,6 @@
+import { isHiddenTool } from '@/lib/tools'
 import { uid } from '@/lib/utils'
-import type { AgentEvent, ChatMessage, SourceItem } from '@/types'
+import type { AgentEvent, ChatMessage, MessageFeedback, PlanStep, RunStats, SourceItem } from '@/types'
 
 export interface ToolStep {
   id: string
@@ -7,6 +8,7 @@ export interface ToolStep {
   input: Record<string, unknown>
   state: 'pending' | 'ok' | 'error'
   summary?: string
+  durationMs?: number
 }
 
 export interface ConfirmRequest {
@@ -36,6 +38,13 @@ export interface AssistantMessage {
   error: string | null
   provider: string | null
   model: string | null
+  /** The agent's plan for a multi-step request (latest `plan` event). */
+  plan: PlanStep[] | null
+  /** Telemetry of the run (`run` event, or stored with the message). */
+  run: RunStats | null
+  /** Id of the stored message on the server (feedback); null until the stream announces it. */
+  serverId: string | null
+  feedback: MessageFeedback | null
   streaming: boolean
   stopped: boolean
   createdAt: string
@@ -59,6 +68,10 @@ export function createAssistantMessage(id = uid('msg')): AssistantMessage {
     error: null,
     provider: null,
     model: null,
+    plan: null,
+    run: null,
+    serverId: null,
+    feedback: null,
     streaming: true,
     stopped: false,
     createdAt: new Date().toISOString(),
@@ -69,7 +82,15 @@ export function createAssistantMessage(id = uid('msg')): AssistantMessage {
 export function applyEvent(msg: AssistantMessage, ev: AgentEvent): AssistantMessage {
   switch (ev.type) {
     case 'conversation':
+      return ev.messageId ? { ...msg, serverId: ev.messageId } : msg
+    case 'title':
       return msg
+    case 'plan':
+      return { ...msg, plan: Array.isArray(ev.steps) ? ev.steps : msg.plan }
+    case 'run': {
+      const { type: _type, ...run } = ev
+      return { ...msg, run }
+    }
     case 'start':
       // May arrive again after a provider fallback: the latest one wins, same bubble.
       return { ...msg, provider: ev.provider, model: ev.model, error: null }
@@ -78,6 +99,7 @@ export function applyEvent(msg: AssistantMessage, ev: AgentEvent): AssistantMess
     case 'text':
       return { ...msg, content: msg.content + ev.delta, status: null }
     case 'tool_call': {
+      if (isHiddenTool(ev.name)) return { ...msg, status: null }
       const existing = msg.steps.find((s) => s.id === ev.id)
       const steps = existing
         ? msg.steps.map((s) => (s.id === ev.id ? { ...s, name: ev.name, input: ev.input ?? {} } : s))
@@ -85,11 +107,13 @@ export function applyEvent(msg: AssistantMessage, ev: AgentEvent): AssistantMess
       return { ...msg, steps, status: null }
     }
     case 'tool_result': {
+      if (isHiddenTool(ev.name)) return msg
       const state = ev.ok ? ('ok' as const) : ('error' as const)
       const found = msg.steps.some((s) => s.id === ev.id)
+      const durationMs = typeof ev.durationMs === 'number' ? ev.durationMs : undefined
       const steps = found
-        ? msg.steps.map((s) => (s.id === ev.id ? { ...s, state, summary: ev.summary } : s))
-        : [...msg.steps, { id: ev.id, name: ev.name, input: {}, state, summary: ev.summary }]
+        ? msg.steps.map((s) => (s.id === ev.id ? { ...s, state, summary: ev.summary, durationMs } : s))
+        : [...msg.steps, { id: ev.id, name: ev.name, input: {}, state, summary: ev.summary, durationMs }]
       // An approved confirmation resolves through a tool_result with the same id.
       const confirm = msg.confirm && msg.confirm.id === ev.id ? { ...msg.confirm, state: 'approved' as const } : msg.confirm
       return { ...msg, steps, confirm }
@@ -126,7 +150,15 @@ export function hydrateMessages(messages: ChatMessage[]): UiMessage[] {
     // Stored `content` is authoritative; text deltas are only used if content is missing.
     const replay = m.content ? events.filter((e) => e.type !== 'text') : events
     let msg = applyEvents({ ...createAssistantMessage(m.id), createdAt: m.createdAt }, replay)
-    msg = { ...msg, content: m.content || msg.content, streaming: false, status: null }
+    msg = {
+      ...msg,
+      content: m.content || msg.content,
+      streaming: false,
+      status: null,
+      serverId: m.id,
+      run: m.run ?? msg.run,
+      feedback: m.feedback ?? null,
+    }
     if (msg.confirm?.state === 'pending' && index < messages.length - 1) {
       msg = { ...msg, confirm: { ...msg.confirm, state: 'expired' } }
     }

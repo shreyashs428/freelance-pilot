@@ -145,7 +145,7 @@ describe('AI routes against a fake AI service (e2e)', () => {
       const text = firstResponse.body as string;
       const first = text.slice(0, text.indexOf('\n\n') + 2);
       const firstEvent = JSON.parse(first.slice('data: '.length));
-      expect(firstEvent).toEqual({ type: 'conversation', conversationId: expect.any(String) });
+      expect(firstEvent).toEqual({ type: 'conversation', conversationId: expect.any(String), messageId: expect.any(String) });
       conversationId = firstEvent.conversationId;
       expect(text.slice(first.length)).toBe(CHAT_CHUNKS.join(''));
       expect(text).toContain(': ping\n\n');

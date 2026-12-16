@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Response } from 'express';
 import { Repository } from 'typeorm';
@@ -7,15 +8,18 @@ import { findOwned } from '../common/database/owned';
 import type { OkResponse } from '../common/types';
 import { SseParser, sseFrame } from '../common/utils/sse-parser';
 import { titleFrom } from '../common/utils/text';
+import { lastNDays, localClock, localDate, startOfLocalDay } from '../common/utils/time';
 import type { User } from '../users/user.entity';
 import { AiClient, AiUnreachableError, mapAiError } from './ai-client.service';
 import { ChatMessage } from './chat-message.entity';
 import { Conversation, type PendingAction } from './conversation.entity';
-import { ChatDto } from './ai.dto';
+import { ChatDto, FeedbackDto, RenameConversationDto, UsageQueryDto } from './ai.dto';
+import { aggregateUsage, sanitizeRun, type RunStats, type UsageReport } from './run-stats';
 
 export interface ConversationView {
   id: string;
   title: string;
+  titleSource: 'auto' | 'ai' | 'user';
   createdAt: string;
   updatedAt: string;
 }
@@ -26,6 +30,8 @@ export interface ChatMessageView {
   role: 'user' | 'assistant';
   content: string;
   events: Record<string, unknown>[];
+  run: RunStats | null;
+  feedback: 'up' | 'down' | null;
   createdAt: string;
 }
 
@@ -33,7 +39,19 @@ export interface ChatMessageView {
 export const HISTORY_LIMIT = 30;
 
 /** Events kept with an assistant message (text is accumulated into `content`; `done` is implicit). */
-const PERSISTED_EVENTS = new Set(['start', 'status', 'tool_call', 'tool_result', 'sources', 'confirm', 'error']);
+const PERSISTED_EVENTS = new Set(['start', 'status', 'tool_call', 'tool_result', 'sources', 'confirm', 'plan', 'error']);
+
+/** Cleans a generated conversation title (one line, no quotes or trailing punctuation, max 80 chars). */
+export function cleanTitle(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^["'“”‘’`*#\s]+|["'“”‘’`*\s]+$/g, '')
+    .replace(/[.!?:;,]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.length >= 2 ? t.slice(0, 80) : null;
+}
 
 /** Accumulates what the agent streamed, parsing the SSE bytes on the side. */
 export class StreamCollector {
@@ -42,6 +60,8 @@ export class StreamCollector {
   text = '';
   events: Record<string, unknown>[] = [];
   confirm: PendingAction | null = null;
+  run: RunStats | null = null;
+  title: string | null = null;
   sawDone = false;
   bytes = 0;
 
@@ -66,6 +86,10 @@ export class StreamCollector {
         if (typeof ev.delta === 'string') this.text += ev.delta;
       } else if (type === 'done') {
         this.sawDone = true;
+      } else if (type === 'run') {
+        this.run = sanitizeRun(ev);
+      } else if (type === 'title') {
+        this.title = cleanTitle(ev.title) ?? this.title;
       } else if (typeof type === 'string' && PERSISTED_EVENTS.has(type)) {
         this.events.push(ev);
         if (type === 'confirm' && typeof ev.id === 'string' && typeof ev.name === 'string') {
@@ -105,11 +129,20 @@ export class ChatService {
   ) {}
 
   static toConversationView(c: Conversation): ConversationView {
-    return { id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt };
+    return { id: c.id, title: c.title, titleSource: c.titleSource ?? 'auto', createdAt: c.createdAt, updatedAt: c.updatedAt };
   }
 
   static toMessageView(m: ChatMessage): ChatMessageView {
-    return { id: m.id, conversationId: m.conversationId, role: m.role, content: m.content, events: m.events ?? [], createdAt: m.createdAt };
+    return {
+      id: m.id,
+      conversationId: m.conversationId,
+      role: m.role,
+      content: m.content,
+      events: m.events ?? [],
+      run: m.run ? sanitizeRun(m.run as unknown as Record<string, unknown>) : null,
+      feedback: m.feedback ?? null,
+      createdAt: m.createdAt,
+    };
   }
 
   // ------------------------------------------------------------------ history
@@ -123,6 +156,46 @@ export class ChatService {
     const c = await findOwned(this.db.manager, Conversation, user.id, id, 'Conversation');
     const msgs = await this.messages.find({ where: { userId: user.id, conversationId: c.id }, order: { seq: 'ASC', createdAt: 'ASC' } });
     return { ...ChatService.toConversationView(c), messages: msgs.map(ChatService.toMessageView) };
+  }
+
+  /** Renames a conversation; a user-chosen title is never replaced by a generated one. */
+  async rename(user: User, id: string, dto: RenameConversationDto): Promise<ConversationView> {
+    return this.db.write(async (m) => {
+      const c = await findOwned(m, Conversation, user.id, id, 'Conversation');
+      c.title = dto.title.replace(/\s+/g, ' ').trim().slice(0, 200);
+      c.titleSource = 'user';
+      await m.save(c);
+      return ChatService.toConversationView(c);
+    });
+  }
+
+  /** Thumbs up/down (or clear) on an assistant answer. */
+  async feedback(user: User, messageId: string, dto: FeedbackDto): Promise<ChatMessageView> {
+    return this.db.write(async (m) => {
+      const msg = await m.findOne(ChatMessage, { where: { id: messageId, userId: user.id } });
+      if (!msg || msg.role !== 'assistant') throw new NotFoundException('Message not found');
+      msg.feedback = dto.feedback ?? null;
+      await m.save(msg);
+      return ChatService.toMessageView(msg);
+    });
+  }
+
+  /** Copilot usage over the last `days` days in the user's timezone (runs, tokens, latency, tools, feedback). */
+  async usage(user: User, q: UsageQueryDto, now: Date = new Date()): Promise<UsageReport> {
+    const days = q.days ?? 30;
+    const clock = localClock(user.timezone, now);
+    const dayKeys = lastNDays(clock.today, days);
+    const from = startOfLocalDay(dayKeys[0], clock.tz).toISOString();
+    const rows = await this.messages
+      .createQueryBuilder('m')
+      .select(['m.conversationId', 'm.createdAt', 'm.run', 'm.feedback'])
+      .where('m.userId = :userId AND m.role = :role AND m.run IS NOT NULL AND m.createdAt >= :from', { userId: user.id, role: 'assistant', from })
+      .getMany();
+    return aggregateUsage(
+      rows.map((r) => ({ conversationId: r.conversationId, createdAt: r.createdAt, day: localDate(r.createdAt, clock.tz), run: sanitizeRun((r.run ?? {}) as unknown as Record<string, unknown>), feedback: r.feedback ?? null })),
+      dayKeys,
+      from,
+    );
   }
 
   async remove(user: User, id: string): Promise<OkResponse> {
@@ -196,7 +269,9 @@ export class ChatService {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
     res.socket?.setNoDelay?.(true);
-    res.write(sseFrame({ type: 'conversation', conversationId: prep.conv.id }));
+    // The assistant message id is allocated up front so the client can rate/link the answer it is watching.
+    const assistantId = randomUUID();
+    res.write(sseFrame({ type: 'conversation', conversationId: prep.conv.id, messageId: assistantId }));
 
     const collector = new StreamCollector();
     const upstreamAbort = new AbortController();
@@ -241,7 +316,7 @@ export class ChatService {
     } finally {
       res.off('close', onClose);
       if (!res.writableEnded) res.end();
-      await this.persist(user, prep.conv.id, prep.seq + 1, collector, collector.bytes === 0 ? prep.pending : null).catch((e) =>
+      await this.persist(user, prep.conv.id, assistantId, prep.seq + 1, collector, collector.bytes === 0 ? prep.pending : null).catch((e) =>
         this.logger.error(`Failed to save the assistant message: ${String(e)}`),
       );
     }
@@ -258,13 +333,19 @@ export class ChatService {
   }
 
   /** Saves the assistant turn and the latest pending confirmation; restores an unconsumed decision. */
-  private async persist(user: User, conversationId: string, seq: number, c: StreamCollector, restorePending: PendingAction | null): Promise<void> {
+  private async persist(user: User, conversationId: string, id: string, seq: number, c: StreamCollector, restorePending: PendingAction | null): Promise<void> {
     await this.db.write(async (m) => {
       const conv = await m.findOne(Conversation, { where: { id: conversationId, userId: user.id } });
       if (!conv) return; // deleted meanwhile
       const now = new Date().toISOString();
       if (c.text || c.events.length) {
-        await m.save(m.create(ChatMessage, { userId: user.id, conversationId, role: 'assistant', content: c.text, events: c.events, seq, createdAt: now }));
+        await m.save(
+          m.create(ChatMessage, { id, userId: user.id, conversationId, role: 'assistant', content: c.text, events: c.events, run: c.run, feedback: null, seq, createdAt: now }),
+        );
+      }
+      if (c.title && conv.titleSource !== 'user') {
+        conv.title = c.title;
+        conv.titleSource = 'ai';
       }
       if (c.confirm) conv.pendingAction = c.confirm;
       else if (restorePending) conv.pendingAction = restorePending;

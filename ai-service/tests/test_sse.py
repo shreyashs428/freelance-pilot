@@ -17,6 +17,7 @@ def test_chat_endpoint_streams_contract_events() -> None:
     with respx.mock(base_url=BASE, assert_all_called=False) as backend:
         backend.get("/prospects").respond(200, json=[{"id": "p1", "name": "Jane", "stage": "proposal", "value": 4000}])
         backend.get("/prospects/p1").respond(200, json={"id": "p1", "name": "Jane", "stage": "proposal"})
+        backend.get("/ai/memories").respond(200, json=[{"id": "m1", "content": "Jane prefers proposals as a one-page PDF", "category": "client", "pinned": False}])
         res = client.post("/v1/agent/chat", headers=H, json={
             "userToken": "tok",
             "messages": [{"role": "user", "content": "what's in proposal?"}],
@@ -28,8 +29,14 @@ def test_chat_endpoint_streams_contract_events() -> None:
     assert res.headers["content-type"].startswith("text/event-stream")
     assert res.headers["cache-control"] == "no-cache" and res.headers["x-accel-buffering"] == "no"
     events = parse_sse(res.text)
-    assert [e["type"] for e in events] == ["start", "status", "tool_call", "tool_result", "text", "text", "done"]
+    assert [e["type"] for e in events] == ["start", "status", "tool_call", "tool_result", "text", "text", "title", "run", "done"]
     assert "Europe/Berlin" in p.systems[0] and "Jane" in p.systems[0]
+    assert '<memory id="m1"' in p.systems[0] and "one-page PDF" in p.systems[0]
+    assert events[-3]["title"]  # heuristic title (the fake provider has no JSON reply)
+    run = events[-2]
+    assert run["provider"] == "claude" and run["steps"] == 2 and run["memory"]["used"] == 1 and run["outcome"] == "ok"
+    assert run["tools"][0]["name"] == "list_prospects" and run["tools"][0]["ok"] is True
+    assert isinstance(events[3]["durationMs"], int)
     assert "tok" not in res.text  # the user token never leaks into events
 
 

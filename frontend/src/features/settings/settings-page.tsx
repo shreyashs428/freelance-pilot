@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Page, PageHeader } from '@/components/page'
 import { Avatar, Badge, Button, Card, CardHeader, Field, Input, Select, Skeleton, Textarea } from '@/components/ui'
-import { useAiStatus } from '@/features/ai/hooks'
+import { useAiEnabled, useAiStatus } from '@/features/ai/hooks'
 import { api } from '@/lib/api'
 import { CURRENCIES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/format'
@@ -15,6 +15,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemePreference } from '@/stores/theme'
 import type { BillingProfile, User } from '@/types'
 import { toast } from 'sonner'
+import { MemoryCard } from './memory-card'
+import { UsageCard } from './usage-card'
 
 const FALLBACK_TIMEZONES = ['UTC', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Asia/Karachi', 'Asia/Kolkata', 'Asia/Tokyo', 'Australia/Sydney']
 
@@ -311,6 +313,7 @@ function AiStatusCard() {
 }
 
 export default function SettingsPage() {
+  const ai = useAiEnabled()
   return (
     <Page title="Settings">
       <PageHeader title="Settings" description="Your profile, preferences and integrations." />
@@ -322,6 +325,16 @@ export default function SettingsPage() {
           <StaggerItem>
             <BillingCard />
           </StaggerItem>
+          {ai && (
+            <StaggerItem>
+              <MemoryCard />
+            </StaggerItem>
+          )}
+          {ai && (
+            <StaggerItem>
+              <UsageCard />
+            </StaggerItem>
+          )}
         </div>
         <div className="space-y-4">
           <StaggerItem>

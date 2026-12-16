@@ -82,11 +82,14 @@ class RetrievalResult:
     degraded: list[str] = field(default_factory=list)
     reranker: str = "heuristic"
     hyde: str | None = None
+    #: "hit" / "near" when served from the retrieval cache.
+    cache: str | None = None
 
     def to_api(self) -> dict[str, Any]:
         return {"query": self.query, "rewrittenQueries": self.rewritten, "results": self.results, "timingsMs": self.timings,
                 "noMatch": self.no_match, "analysis": self.analysis, "reranker": self.reranker,
-                **({"hyde": self.hyde} if self.hyde else {}), **({"degraded": self.degraded} if self.degraded else {})}
+                **({"hyde": self.hyde} if self.hyde else {}), **({"degraded": self.degraded} if self.degraded else {}),
+                **({"cache": self.cache} if self.cache else {})}
 
 
 def expansion_prompt(query: str, history_hint: str | None) -> str:

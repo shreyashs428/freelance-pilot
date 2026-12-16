@@ -64,10 +64,12 @@ class FakeProvider(Provider):
         self.json_replies = list(json_replies or [])
         self.calls: list[list[ChatMessage]] = []
         self.systems: list[str] = []
+        self.tools_seen: list[list[ToolSpec]] = []
         self.json_prompts: list[str] = []
 
     async def stream_turn(self, system: str, messages: list[ChatMessage], tools: list[ToolSpec]) -> AsyncIterator[StreamChunk]:
         self.systems.append(system)
+        self.tools_seen.append(list(tools))
         self.calls.append([ChatMessage(m.role, m.content, list(m.tool_calls), list(m.tool_results)) for m in messages])
         if not self.script:
             raise ProviderError(self.name, "script exhausted")

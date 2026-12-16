@@ -1,7 +1,15 @@
 """The agent loop: model turns, concurrent tool execution, confirmations and provider fallback.
 
+Around the core loop:
+- **Context engineering**: long-term memories, retrieved passages, the open record and a planning
+  nudge are assembled into the system prompt; a relevant subset of tools is offered (`tools.selector`).
+- **Guardrails**: tool results and passages are scanned and fenced as untrusted data; write tools may
+  only target ids seen in this run (`guardrails.IdGuard`); citations are validated while streaming.
+- **Observability**: tokens, latency, time-to-first-token and per-tool timings are recorded and sent as
+  a final `run` event; a conversation `title` is generated concurrently on the first turn.
+
 Produces `AgentEvent` dicts exactly as defined in docs/API_CONTRACT.md. The stream always
-ends with `{"type": "done"}`.
+ends with `{"type": "done"}` (preceded by `{"type": "run"}`).
 """
 
 from __future__ import annotations
@@ -14,20 +22,37 @@ from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable
 
 from .errors import BackendError, ProviderError, SessionExpiredError
+from .guardrails import DATA_NOTICE, GuardStats, IdGuard, guard_payload, scan
 from .jsonutil import dumps_compact
+from .memory import load_memories, memory_block, rank_memories
+from .observability import RunRecorder
+from .planning import PLAN_NUDGE, needs_plan
 from .prompts import APPROVED_NOTE, MAX_STEPS_MESSAGE, REJECTED_MESSAGE, agent_system_prompt
+from .titles import generate_title
 from .rag.citations import CitationGuard
 from .rag.query import condense_followup
 from .rag.router import route
 from .providers.base import LABELS, ChatMessage, Provider, TextDelta, ToolCall, ToolResult, ToolSpec, TurnComplete
 from .tools.base import ToolContext, ToolOutcome
-from .tools.registry import confirmation_summary, execute_tool, get_tool, status_for_batch, tool_specs, validate_input
+from .tools.registry import REGISTRY, confirmation_summary, execute_tool, get_tool, status_for_batch, tool_specs, validate_input
+from .tools.selector import ToolSelector
 
 log = logging.getLogger("ai.agent")
 
 Event = dict[str, Any]
 MAX_HISTORY_MESSAGES = 40
 MAX_MESSAGE_CHARS = 12000
+#: How long the end of a run waits for a title still being generated.
+TITLE_GRACE_SECONDS = 3.0
+
+_SELECTOR: ToolSelector | None = None
+
+
+def tool_selector() -> ToolSelector:
+    global _SELECTOR
+    if _SELECTOR is None:
+        _SELECTOR = ToolSelector(REGISTRY.values())
+    return _SELECTOR
 
 
 @dataclass
@@ -80,19 +105,31 @@ def _tool_result_message(results: list[ToolResult]) -> ChatMessage:
     return ChatMessage(role="tool", tool_results=results)
 
 
-def _result_for(call: ToolCall, outcome: ToolOutcome) -> ToolResult:
-    return ToolResult(call.id, call.name, dumps_compact(outcome.model_payload()), is_error=not outcome.ok)
+def _result_for(call: ToolCall, outcome: ToolOutcome, guard: GuardStats | None = None) -> ToolResult:
+    """Tool result for the model. With guardrails, strings are defanged and flagged payloads carry a data notice."""
+    payload: Any = outcome.model_payload()
+    if guard is not None:
+        payload, found = guard_payload(payload, guard)
+        if found and isinstance(payload, dict):
+            payload["securityNote"] = DATA_NOTICE
+    return ToolResult(call.id, call.name, dumps_compact(payload), is_error=not outcome.ok)
 
 
 def _sources_event(outcome: ToolOutcome) -> Event | None:
     return {"type": "sources", "items": outcome.sources} if outcome.sources else None
 
 
-def _result_event(call: ToolCall, outcome: ToolOutcome) -> Event:
+def _result_event(call: ToolCall, outcome: ToolOutcome, ms: float | None = None) -> Event:
     event: Event = {"type": "tool_result", "id": call.id, "name": call.name, "ok": outcome.ok, "summary": outcome.summary}
     if outcome.data is not None:
         event["data"] = outcome.data
+    if ms is not None:
+        event["durationMs"] = int(round(ms))
     return event
+
+
+def _user_messages(history: Iterable[HistoryItem]) -> list[str]:
+    return [h.content for h in history if h.role == "user" and (h.content or "").strip()]
 
 
 class Agent:
@@ -108,6 +145,11 @@ class Agent:
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         tools: list[ToolSpec] | None = None,
         preretrieval_timeout: float = 12.0,
+        tool_selection: str = "all",
+        memory: bool = False,
+        guardrails: bool = True,
+        generate_title: bool = False,
+        emit_run: bool = True,
     ) -> None:
         self.providers = providers
         self.ctx = ctx
@@ -116,7 +158,15 @@ class Agent:
         self.context = context
         self.context_entity = context_entity
         self._is_disconnected = is_disconnected
+        self._fixed_tools = tools is not None
         self.tools = tools if tools is not None else tool_specs()
+        self.tool_selection = tool_selection
+        self.memory_enabled = memory
+        self.guardrails = guardrails
+        self.generate_title = generate_title
+        self.emit_run = emit_run
+        self.recorder = RunRecorder()
+        self.ids = IdGuard()
         self._provider_idx = 0
         self._announced: set[int] = set()
         self._text_tail = ""  # last characters of streamed text, for spacing between steps
@@ -135,8 +185,14 @@ class Agent:
         decision: ActionDecision | None = None,
     ) -> AsyncIterator[Event]:
         started = time.perf_counter()
+        self.recorder = RunRecorder()
+        title_task: asyncio.Task[str] | None = None
+        users = _user_messages(history)
+        if self.generate_title and decision is None and len(users) == 1 and self.providers:
+            title_task = asyncio.create_task(generate_title(self.providers, users[0]))
         try:
             async for event in self._run(history, pending_action, decision):
+                self._track(event)
                 yield event
             if self._guard is not None and self._guard.invalid:
                 bad = sorted(set(self._guard.invalid))
@@ -145,15 +201,62 @@ class Agent:
                        "invalidCitations": bad}
         except asyncio.CancelledError:
             log.info("agent cancelled after %s step(s)", self.steps)
+            if title_task is not None:
+                title_task.cancel()
             raise
         except Exception:  # noqa: BLE001 - keep the stream well-formed no matter what
             log.exception("agent crashed")
+            self.recorder.outcome = "error"
             yield {"type": "error", "message": "Something went wrong on my side. Please try again."}
         finally:
             log.info("agent finished steps=%s latency=%.0fms", self.steps, (time.perf_counter() - started) * 1000)
+        if title_task is not None:
+            title = await self._await_title(title_task)
+            if title:
+                yield {"type": "title", "title": title}
+        if self.emit_run:
+            self.recorder.steps = self.steps
+            if self.rag is not None:
+                self.recorder.retrieval_searches = self.rag.searches
+                self.recorder.retrieval_cache_hits = getattr(self.rag, "cache_hits", 0)
+                self.recorder.retrieval_ms = getattr(self.rag, "total_ms", 0.0)
+            run_event = self.recorder.snapshot()
+            self.recorder.log_line(run_event)
+            yield run_event
         yield {"type": "done"}
 
+    @staticmethod
+    async def _await_title(task: "asyncio.Task[str]") -> str | None:
+        try:
+            return await asyncio.wait_for(task, timeout=TITLE_GRACE_SECONDS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - includes the timeout: no title is fine
+            task.cancel()
+            return None
+
+    def _track(self, event: Event) -> None:
+        """Feeds the run recorder from the outgoing event stream."""
+        kind = event.get("type")
+        if kind == "start":
+            self.recorder.on_start(str(event.get("provider")), str(event.get("model")))
+        elif kind == "text" and event.get("delta"):
+            self.recorder.on_text()
+        elif kind == "error":
+            self.recorder.outcome = "error"
+        elif kind == "confirm":
+            self.recorder.outcome = "confirm"
+        elif kind == "plan":
+            self.recorder.plan = True
+        elif kind == "tool_result":
+            self.recorder.on_tool(str(event.get("id")), str(event.get("name")), bool(event.get("ok")), float(event.get("durationMs") or 0))
+            if event.get("name") == "remember" and event.get("ok") and (event.get("data") or {}).get("created", True):
+                self.recorder.memory_saved += 1
+
     # ------------------------------------------------------------------ internals
+    def _guard_stats(self) -> GuardStats | None:
+        return self.recorder.guard if self.guardrails else None
+
     async def _disconnected(self) -> bool:
         if self._is_disconnected is None:
             return False
@@ -220,13 +323,32 @@ class Agent:
                 raise _ProvidersExhausted() from exc
         raise _ProvidersExhausted()
 
-    async def _execute_batch(self, calls: list[ToolCall]) -> AsyncIterator[tuple[ToolCall, ToolOutcome]]:
-        """Run tool calls concurrently, yielding each outcome as soon as it finishes."""
+    def _grounding_error(self, call: ToolCall) -> str | None:
+        """Write/confirm tools may only target ids seen in this run (guards against invented or injected ids)."""
+        tool = get_tool(call.name)
+        if not self.guardrails or tool is None or tool.kind not in ("write", "confirm"):
+            return None
+        error = self.ids.check(call.input if isinstance(call.input, dict) else {})
+        if error:
+            self.recorder.guard.blocked += 1
+            log.warning("blocked %s: ungrounded id(s) %s", call.name, self.ids.unknown_ids(call.input))
+        return error
 
-        async def one(call: ToolCall) -> tuple[ToolCall, ToolOutcome]:
+    def _observe(self, outcome: ToolOutcome) -> None:
+        self.ids.observe(outcome.data, outcome.model, outcome.sources)
+
+    async def _execute_batch(self, calls: list[ToolCall]) -> AsyncIterator[tuple[ToolCall, ToolOutcome, float]]:
+        """Run tool calls concurrently, yielding (call, outcome, milliseconds) as soon as each finishes."""
+
+        async def one(call: ToolCall) -> tuple[ToolCall, ToolOutcome, float]:
+            started = time.perf_counter()
             if "__invalid_json__" in call.input:
-                return call, ToolOutcome(False, "Invalid input: the arguments were not valid JSON.")
-            return call, await execute_tool(self.ctx, call.name, call.input, timeout=self.tool_timeout)
+                return call, ToolOutcome(False, "Invalid input: the arguments were not valid JSON."), 0.0
+            blocked = self._grounding_error(call)
+            if blocked:
+                return call, ToolOutcome(False, blocked), 0.0
+            outcome = await execute_tool(self.ctx, call.name, call.input, timeout=self.tool_timeout)
+            return call, outcome, (time.perf_counter() - started) * 1000
 
         tasks = [asyncio.create_task(one(c)) for c in calls]
         try:
@@ -259,16 +381,22 @@ class Agent:
         call = ToolCall(f"rag_{uuid.uuid4().hex[:12]}", "search_knowledge", {"query": query[:500]})
         yield {"type": "status", "text": "Searching your knowledge base…"}
         yield {"type": "tool_call", "id": call.id, "name": call.name, "input": call.input}
+        started = time.perf_counter()
         outcome = await execute_tool(self.ctx, call.name, call.input, timeout=self.preretrieval_timeout)
-        yield _result_event(call, outcome)
+        yield _result_event(call, outcome, (time.perf_counter() - started) * 1000)
         if outcome.session_expired:
             yield {"type": "error", "message": outcome.summary}
             return
+        self._observe(outcome)
         if (src := _sources_event(outcome)) is not None:
             yield src
         from .rag.agentic import preretrieval_block
 
-        yield {"type": "_rag_context", "text": preretrieval_block(outcome)}
+        block = preretrieval_block(outcome)
+        if self.guardrails:
+            for p in (outcome.model or {}).get("passages") or []:
+                self.recorder.guard.add(scan(p.get("text")))
+        yield {"type": "_rag_context", "text": block}
 
     async def _run(
         self,
@@ -295,8 +423,9 @@ class Agent:
                 return
             call = ToolCall(pending_action.id, pending_action.name, dict(pending_action.input or {}))
             yield {"type": "tool_call", "id": call.id, "name": call.name, "input": call.input}
+            started = time.perf_counter()
             outcome = await execute_tool(self.ctx, call.name, call.input, timeout=self.tool_timeout)
-            yield _result_event(call, outcome)
+            yield _result_event(call, outcome, (time.perf_counter() - started) * 1000)
             if outcome.session_expired:
                 yield {"type": "error", "message": outcome.summary}
                 return
@@ -306,7 +435,8 @@ class Agent:
                 if not messages:
                     messages.append(ChatMessage(role="user", content="(continuing)"))
                 messages.append(ChatMessage(role="assistant", tool_calls=[call]))
-            messages.append(_tool_result_message([_result_for(call, outcome)]))
+            self._observe(outcome)
+            messages.append(_tool_result_message([_result_for(call, outcome, self._guard_stats())]))
             extra = APPROVED_NOTE
         elif not messages or messages[-1].role != "user":
             yield {"type": "error", "message": "There is no message to respond to."}
@@ -322,8 +452,41 @@ class Agent:
                 if event.get("type") == "error":
                     return
 
-        system = agent_system_prompt(self.ctx.user, self.ctx.now, self.context, self.context_entity, extra,
-                                     rag=self.rag is not None, rag_context=rag_context)
+        users = _user_messages(history)
+        latest = users[-1] if users else ""
+        previous = users[-2] if len(users) > 1 else None
+        # Ids the agent may legitimately act on: the open record, the user's own words, an approved action.
+        self.ids.observe(self.context, self.context_entity, [h.content for h in history], pending_action.input if pending_action else None)
+
+        memory_section = ""
+        if self.memory_enabled:
+            try:
+                memories = await load_memories(self.ctx.backend)
+            except SessionExpiredError as exc:
+                yield {"type": "error", "message": exc.message}
+                return
+            picked = rank_memories(memories, " ".join(filter(None, [previous, latest])))
+            self.recorder.memory_used = len(picked)
+            self.ids.observe([m.id for m in memories])
+            memory_section = memory_block(picked, self._guard_stats())
+
+        if self.tool_selection == "auto" and not self._fixed_tools and decision is None:
+            selection = tool_selector().select(latest, previous=previous, entity_type=(self.context or {}).get("entityType"))
+            if selection.mode == "auto":
+                wanted = set(selection.names)
+                self.tools = [t for t in self.tools if t.name in wanted]
+            self.recorder.selection = selection.mode
+        self.recorder.tools_offered = len(self.tools)
+        offered = {t.name for t in self.tools}
+        plan_nudge = None
+        if decision is None and "update_plan" in offered and needs_plan(latest).needed:
+            plan_nudge = PLAN_NUDGE
+
+        system = agent_system_prompt(self.ctx.user, self.ctx.now, self.context, self.context_entity,
+                                     "\n\n".join(filter(None, [extra, plan_nudge])) or None,
+                                     rag=self.rag is not None, rag_context=rag_context,
+                                     memory=self.memory_enabled and "remember" in offered, memory_context=memory_section,
+                                     planning="update_plan" in offered)
 
         for step in range(self.max_steps):
             if await self._disconnected():
@@ -344,6 +507,7 @@ class Agent:
                 yield {"type": "error", "message": "All AI providers are unavailable right now. Please try again in a moment."}
                 return
             assert turn is not None
+            self.recorder.on_usage(turn.usage)
             messages.append(turn.message)
 
             if turn.stop == "max_tokens":
@@ -361,11 +525,14 @@ class Agent:
 
             results: dict[str, ToolResult] = {}
             session_expired: ToolOutcome | None = None
-            async for call, outcome in self._execute_batch(runnable):
-                yield _result_event(call, outcome)
+            async for call, outcome, ms in self._execute_batch(runnable):
+                yield _result_event(call, outcome, ms)
                 if (src := _sources_event(outcome)) is not None:
                     yield src
-                results[call.id] = _result_for(call, outcome)
+                for extra_event in outcome.events or []:
+                    yield extra_event
+                self._observe(outcome)
+                results[call.id] = _result_for(call, outcome, self._guard_stats())
                 if outcome.session_expired:
                     session_expired = outcome
             if session_expired is not None:
@@ -378,6 +545,8 @@ class Agent:
                 assert tool is not None
                 problems = validate_input(tool, first.input)
                 failure: str | None = "Invalid input: " + "; ".join(problems[:5]) if problems else None
+                if failure is None:
+                    failure = self._grounding_error(first)
                 summary = ""
                 if failure is None:
                     try:

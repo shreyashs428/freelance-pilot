@@ -4,6 +4,7 @@ import type {
   Activity,
   ActivityInput,
   AiStatus,
+  AiUsage,
   AuthResponse,
   BreakdownResult,
   Briefing,
@@ -31,6 +32,11 @@ import type {
   KnowledgeFilters,
   KnowledgeInput,
   KnowledgeKind,
+  Memory,
+  MemoryCategory,
+  MemoryInput,
+  MessageFeedback,
+  NextActions,
   OkResponse,
   Project,
   ProjectDetail,
@@ -290,6 +296,7 @@ export const api = {
   },
 
   dashboard: () => get<DashboardData>('/dashboard'),
+  nextActions: (limit = 8) => get<NextActions>('/dashboard/next-actions', { query: { limit } }),
 
   search: (q: string, signal?: AbortSignal) => get<SearchResults>('/search', { query: { q }, signal }),
 
@@ -314,6 +321,17 @@ export const api = {
     conversations: () => get<Conversation[]>('/ai/conversations'),
     conversation: (id: ID) => get<ConversationDetail>(`/ai/conversations/${enc(id)}`),
     deleteConversation: (id: ID) => del(`/ai/conversations/${enc(id)}`),
+    renameConversation: (id: ID, title: string) => patch<Conversation>(`/ai/conversations/${enc(id)}`, { title }),
+    feedback: (messageId: ID, feedback: MessageFeedback | null) =>
+      patch<{ id: ID; feedback: MessageFeedback | null }>(`/ai/messages/${enc(messageId)}/feedback`, { feedback }),
+    usage: (days = 30) => get<AiUsage>('/ai/usage', { query: { days } }),
+    memories: {
+      list: (filters: { q?: string; category?: MemoryCategory } = {}) => get<Memory[]>('/ai/memories', { query: { ...filters } }),
+      create: (body: MemoryInput) => post<Memory & { created: boolean }>('/ai/memories', body),
+      update: (id: ID, body: Partial<MemoryInput>) => patch<Memory>(`/ai/memories/${enc(id)}`, body),
+      remove: (id: ID) => del(`/ai/memories/${enc(id)}`),
+      clear: () => del<{ ok: true; deleted: number }>('/ai/memories'),
+    },
     insights: (prospectId: ID) => post<ProspectInsights>(`/ai/insights/prospect/${enc(prospectId)}`),
     briefing: () => post<Briefing>('/ai/briefing'),
     breakdown: (taskId: ID, create = true) => post<BreakdownResult>(`/ai/tasks/${enc(taskId)}/breakdown`, { create }),

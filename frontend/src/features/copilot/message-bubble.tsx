@@ -10,6 +10,8 @@ import type { AssistantMessage, UiMessage } from './chat-reducer'
 import { CitationChip } from './citation-chip'
 import { citeRefFromHref, linkifyCitations } from './citations'
 import { ConfirmCard } from './confirm-card'
+import { MessageActions } from './message-actions'
+import { PlanCard } from './plan-card'
 import { SourcesFooter } from './sources-footer'
 import { ToolSteps } from './tool-steps'
 import { TypingIndicator } from './typing-indicator'
@@ -34,6 +36,7 @@ function AssistantBody({ m, onRespond, onRetry, busy, isLast }: { m: AssistantMe
 
   return (
     <div className="min-w-0 flex-1 space-y-2.5">
+      {m.plan && m.plan.length > 0 && <PlanCard steps={m.plan} streaming={m.streaming} />}
       {m.steps.length > 0 && <ToolSteps steps={m.steps} streaming={m.streaming} />}
       <AnimatePresence mode="wait">
         {m.status && m.streaming && (
@@ -81,6 +84,7 @@ function AssistantBody({ m, onRespond, onRetry, busy, isLast }: { m: AssistantMe
         </Button>
       )}
       {!m.streaming && m.sources.length > 0 && <SourcesFooter sources={m.sources} />}
+      {!m.streaming && m.content && !m.error && <MessageActions m={m} />}
     </div>
   )
 }

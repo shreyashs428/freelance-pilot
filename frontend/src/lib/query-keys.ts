@@ -4,6 +4,7 @@ import type { FollowUpStatusFilter, ID, InvoiceFilters, UnbilledFilters, Knowled
 export const qk = {
   me: ['me'] as const,
   dashboard: ['dashboard'] as const,
+  nextActions: ['dashboard', 'next-actions'] as const,
   tasks: (f: TaskFilters = {}) => ['tasks', f] as const,
   task: (id: ID) => ['task', id] as const,
   prospects: (f: ProspectFilters = {}) => ['prospects', f] as const,
@@ -25,6 +26,8 @@ export const qk = {
   conversation: (id: ID) => ['ai', 'conversation', id] as const,
   ragStats: ['ai', 'rag', 'stats'] as const,
   briefing: ['ai', 'briefing'] as const,
+  memories: ['ai', 'memories'] as const,
+  aiUsage: (days: number) => ['ai', 'usage', days] as const,
 }
 
 export type Scope =
@@ -54,4 +57,5 @@ export const SCOPES = {
   time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project', 'unbilled', 'invoices'],
   invoices: ['invoices', 'invoice', 'unbilled', 'time-entries', 'dashboard'],
   knowledge: ['knowledge', 'knowledge-doc', 'ai'],
+  memories: ['ai'],
 } satisfies Record<string, Scope[] | string[]>

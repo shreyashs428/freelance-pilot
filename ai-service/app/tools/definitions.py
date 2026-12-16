@@ -28,6 +28,8 @@ DUE_FILTER = ["today", "overdue", "week", "none"]
 EMAIL_PURPOSE = ["follow_up", "proposal", "intro", "thank_you", "custom"]
 INVOICE_FILTER = ["draft", "sent", "overdue", "paid", "outstanding"]
 INVOICE_STATUS = ["draft", "sent", "paid"]
+MEMORY_CATEGORY = ["preference", "fact", "client", "style", "other"]
+PLAN_STATUS = ["pending", "in_progress", "done", "skipped"]
 
 PRIORITY_WEIGHT = {"urgent": 40, "high": 25, "medium": 10, "low": 0}
 
@@ -736,6 +738,52 @@ async def search_knowledge(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcom
     return knowledge_outcome(ctx.rag, result)
 
 
+# =============================================================================
+# Next best actions, long-term memory, planning
+# =============================================================================
+
+async def get_next_actions(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    data = await ctx.backend.get("/dashboard/next-actions", limit=int(args.get("limit") or 6))
+    items = (data or {}).get("items") or []
+    if not items:
+        return ToolOutcome(True, "Nothing urgent: no overdue money, follow-ups or deadlines", data={"count": 0}, model={"items": []})
+    model = [{k: a.get(k) for k in ("kind", "priority", "title", "reason", "entity", "prompt")} for a in items]
+    top = items[0].get("title")
+    return ToolOutcome(True, f"{_plural(len(items), 'suggested action')}; top: {top}", data={"count": len(items), "top": top}, model={"items": model})
+
+
+async def list_memories(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    rows = await ctx.backend.get("/ai/memories", **_fields(args, "q", "category")) or []
+    model = [{"id": m.get("id"), "content": m.get("content"), "category": m.get("category"), "pinned": m.get("pinned"), "source": m.get("source")} for m in rows[:60]]
+    summary = f"{_plural(len(rows), 'memory', 'memories')}" if rows else "No memories saved"
+    return ToolOutcome(True, summary, data={"count": len(rows)}, model={"memories": model, "truncated": len(rows) > 60})
+
+
+async def remember(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    content = " ".join(str(args["content"]).split())
+    body = {"content": content, "category": args.get("category") or "fact", "source": "agent"}
+    mem = await ctx.backend.post("/ai/memories", body)
+    created = bool((mem or {}).get("created", True))
+    summary = f"Saved to memory: {_q(content)}" if created else f"Already remembered: {_q(content)}"
+    return ToolOutcome(True, summary, data={"id": (mem or {}).get("id"), "content": content, "created": created},
+                       model={"id": (mem or {}).get("id"), "created": created})
+
+
+async def forget_memory(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    await ctx.backend.delete(f"/ai/memories/{args['memoryId']}")
+    return ToolOutcome(True, "Removed a memory", data={"id": args["memoryId"]})
+
+
+async def update_plan(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    from ..planning import normalize_steps, plan_summary  # local import: planning has no tool deps
+
+    steps = normalize_steps(args.get("steps"))
+    if not steps:
+        return ToolOutcome(False, "Invalid input: a plan needs at least one step with a title.")
+    return ToolOutcome(True, plan_summary(steps), data={"steps": steps}, model={"ok": True, "steps": len(steps)},
+                       events=[{"type": "plan", "steps": steps}])
+
+
 def _without(props: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in props.items() if k not in keys}
 
@@ -816,6 +864,33 @@ def build_tools() -> list[Tool]:
                  "from": _date("Only time from this day on."),
                  "to": _date("Only time up to this day."),
              }), get_unbilled_time, "read", "Adding up unbilled time…", "unbilled time"),
+        Tool("get_next_actions", "Ranked 'what should I do next' list computed from live data: overdue invoices to chase, overdue follow-ups, "
+             "deals going cold, overdue tasks, drafts to send, unbilled time to invoice, project deadlines and forgotten timers. "
+             "Use for 'what should I focus on / do next?', 'anything I'm forgetting?' and to suggest a useful next step.",
+             _obj({"limit": _int("How many actions (default 6).", minimum=1, maximum=12)}),
+             get_next_actions, "read", "Working out your next best actions…", "your next actions"),
+        Tool("list_memories", "Everything you remember long-term about the user (preferences, facts, client notes, writing style), with ids. "
+             "Use when they ask what you remember, or before correcting/forgetting a memory not shown in your context.",
+             _obj({"q": _str("Only memories containing this text."), "category": _enum(MEMORY_CATEGORY, "Only this category.")}),
+             list_memories, "read", "Checking what I remember…", "your memories"),
+        # ---- write
+        Tool("remember", "Save one durable fact or preference about the user for future conversations (e.g. 'Invoices go out on the 1st', "
+             "'Acme always pays late', 'Prefers short emails signed Alex'). One self-contained sentence in the third person or as the user "
+             "said it. Never store passwords, card/bank numbers, health details or one-off task details.",
+             _obj({
+                 "content": _str("The memory, one sentence.", minLength=3, maxLength=500),
+                 "category": _enum(MEMORY_CATEGORY, "preference (how they like things done), fact (about them/their business), client (about a client), style (writing/tone)."),
+             }, ["content"]), remember, "write", "Saving that to memory…", "your memories"),
+        Tool("forget_memory", "Delete a saved memory that is wrong or that the user asks you to forget. Use the memory id from your context or list_memories.",
+             _obj({"memoryId": _id("memory")}, ["memoryId"]), forget_memory, "write", "Updating my memory…", "your memories"),
+        Tool("update_plan", "Show the user your step-by-step plan for a multi-step request and keep it updated. Call it first with every step "
+             "`pending` (or the first `in_progress`), then again with updated statuses as you complete steps. Send the full list each time.",
+             _obj({
+                 "steps": {"type": "array", "minItems": 1, "maxItems": 8, "description": "All steps in order.", "items": _obj({
+                     "title": _str("Short imperative step, e.g. 'Draft the invoice for Acme'.", minLength=2, maxLength=120),
+                     "status": _enum(PLAN_STATUS, "Step state (default pending)."),
+                 }, ["title"])},
+             }, ["steps"]), update_plan, "meta", "Planning the steps…", "the plan"),
         # ---- write
         Tool("create_task", "Create a task. Link it to a project or prospect when the user's context makes that clear.",
              _obj({**_TASK_PROPS, "parentId": _id("parent task, to create a subtask")}, ["title"]), create_task, "write", "Creating the task…", "tasks"),

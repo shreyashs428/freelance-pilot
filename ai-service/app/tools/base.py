@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 
 from ..backend_client import BackendClient
 
-ToolKind = Literal["read", "write", "confirm", "llm"]
+#: `meta` tools change no data (e.g. `update_plan`): they shape the conversation itself.
+ToolKind = Literal["read", "write", "confirm", "llm", "meta"]
 
 
 @dataclass
@@ -41,6 +42,8 @@ class ToolOutcome:
     session_expired: bool = False
     #: New citation sources for the SSE `sources` event (knowledge search only).
     sources: list[dict[str, Any]] | None = None
+    #: Extra SSE events to emit after the tool_result (e.g. `plan`).
+    events: list[dict[str, Any]] | None = None
 
     def model_payload(self) -> dict[str, Any]:
         if not self.ok:

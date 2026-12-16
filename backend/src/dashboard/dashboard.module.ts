@@ -4,10 +4,11 @@ import { InvoicesModule } from '../invoices/invoices.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { NextActionsService } from './next-actions.service';
 
 @Module({
   imports: [TasksModule, FollowUpsModule, InvoicesModule],
   controllers: [DashboardController],
-  providers: [DashboardService],
+  providers: [DashboardService, NextActionsService],
 })
 export class DashboardModule {}

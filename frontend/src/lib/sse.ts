@@ -79,6 +79,9 @@ const KNOWN_TYPES = new Set([
   'tool_result',
   'confirm',
   'sources',
+  'plan',
+  'title',
+  'run',
   'error',
   'done',
 ])

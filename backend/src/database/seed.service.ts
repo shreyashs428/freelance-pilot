@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
+import { AgentMemory } from '../ai/agent-memory.entity';
 import { ChatMessage } from '../ai/chat-message.entity';
 import { Conversation } from '../ai/conversation.entity';
 import { DbService } from '../common/database/db.service';
@@ -75,6 +76,7 @@ export class SeedService {
       await insertAll(m, InvoiceItem, data.invoiceItems);
       await insertAll(m, TimeEntry, data.timeEntries);
       await insertAll(m, KnowledgeDoc, data.docs);
+      await insertAll(m, AgentMemory, data.memories);
       return user;
     });
     this.logger.log(`Demo account ready (${DEMO_EMAIL})`);
@@ -94,6 +96,7 @@ export class SeedService {
     ]);
     await m.delete(ChatMessage, { userId });
     await m.delete(Conversation, { userId });
+    await m.delete(AgentMemory, { userId });
     await m.delete(TimeEntry, { userId });
     await m.delete(InvoiceItem, { userId });
     await m.delete(Invoice, { userId });

@@ -43,3 +43,12 @@ describe('formatters', () => {
     expect(toISODate(startOfWeek(NOW))).toBe('2026-12-14')
   })
 })
+
+describe('formatMs', () => {
+  it('uses ms below a second and seconds above', async () => {
+    const { formatMs } = await import('./format')
+    expect(formatMs(420.4)).toBe('420 ms')
+    expect(formatMs(2400)).toBe('2.4 s')
+    expect(formatMs(14_200)).toBe('14 s')
+  })
+})

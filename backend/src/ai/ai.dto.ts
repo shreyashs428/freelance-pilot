@@ -16,7 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CORPUS_SOURCE_TYPES, EMAIL_PURPOSES, type CorpusSourceType, type EmailPurpose } from '../common/enums';
-import { IsOptionalNotNull } from '../common/validation/validators';
+import { IsOptionalNotNull, Trim } from '../common/validation/validators';
 
 export class ChatActionDto {
   @ApiProperty() @IsString() @Length(1, 200) id: string;
@@ -59,4 +59,19 @@ export class RagSearchDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() projectId?: string;
   @ApiPropertyOptional({ enum: ['auto', 'llm', 'heuristic', 'off'] }) @IsOptional() @IsIn(['auto', 'llm', 'heuristic', 'off']) rerank?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() expand?: boolean;
+}
+
+export class RenameConversationDto {
+  @ApiProperty({ maxLength: 200 }) @Trim() @IsString() @Length(1, 200) title: string;
+}
+
+export class FeedbackDto {
+  @ApiPropertyOptional({ enum: ['up', 'down'], nullable: true, description: 'null clears the rating' })
+  @IsOptional()
+  @IsIn(['up', 'down'])
+  feedback?: 'up' | 'down' | null;
+}
+
+export class UsageQueryDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 90, default: 30 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(90) days?: number;
 }

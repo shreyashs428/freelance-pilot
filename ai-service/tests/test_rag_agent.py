@@ -58,7 +58,7 @@ async def test_knowledge_question_triggers_preretrieval_and_grounded_prompt(ctx)
     call = events[2]
     assert call["name"] == "search_knowledge" and call["input"] == {"query": "What did I promise Acme?"}
     system = p.systems[0]
-    assert "## Retrieved context" in system and "[1] Acme discovery call notes" in system and "## Knowledge base and citations" in system
+    assert "## Retrieved context" in system and '<passage ref="1" title="Acme discovery call notes"' in system and "## Knowledge base and citations" in system
     assert "I promised to send the revised proposal" in system
 
 
