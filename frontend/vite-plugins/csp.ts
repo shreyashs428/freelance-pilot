@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto'
 import type { Plugin } from 'vite'
 
-/** sha256 hashes (CSP source expressions) of every inline <script> without a src attribute. */
+/**
+ * sha256 hashes (CSP source expressions) of every inline <script> without a src attribute.
+ * Browsers hash the script text after the HTML parser has turned CR LF and lone CR into LF, so the
+ * text is normalised the same way first: a Windows checkout (Git's autocrlf) has CR LF line ends
+ * in index.html, and hashing those bytes as they are gives a hash the browser never matches, which
+ * blocks the inline theme script.
+ */
 export function inlineScriptHashes(html: string): string[] {
   const hashes: string[] = []
   const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi
   for (let m = re.exec(html); m; m = re.exec(html)) {
     const attrs = m[1] ?? ''
     if (/\bsrc\s*=/.test(attrs)) continue
-    hashes.push(`'sha256-${createHash('sha256').update(m[2] ?? '', 'utf8').digest('base64')}'`)
+    const text = (m[2] ?? '').replace(/\r\n?/g, '\n')
+    hashes.push(`'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`)
   }
   return hashes
 }

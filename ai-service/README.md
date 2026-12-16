@@ -7,7 +7,7 @@ structured AI features (prospect insights, daily briefing, task breakdown, email
 grounded in the same knowledge base. Only the backend calls this service; the frontend never does.
 
 - Multi-provider with automatic fallback: **Claude** (official `anthropic` SDK) → **Groq** → **Gemini**.
-- Works with no keys at all: `/health` reports `aiEnabled: false` and the app hides AI features.
+- Works with no keys at all: `/health` reports `aiEnabled: false`, the model routes answer `503 AI_DISABLED` and the app hides the features that call a model; knowledge-base search (`/v1/rag/*`) keeps working with local embeddings and a heuristic reranker.
 - Streams Server-Sent Events in the exact shape of `docs/API_CONTRACT.md`.
 
 ## Quick start — Windows (PowerShell)

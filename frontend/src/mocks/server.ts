@@ -1211,10 +1211,12 @@ function analyseImport(entity: 'prospects' | 'tasks', csv: string, mapping?: Rec
   return { preview, rows }
 }
 
+// Mirrors backend/src/common/utils/csv.ts `csvCell`.
 const csvCell = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : ''
   const s = Array.isArray(v) ? v.join('; ') : v === null || v === undefined ? '' : String(v)
   const safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+  return /[",\r\n;\t]/.test(safe) || safe !== safe.trim() ? `"${safe.replace(/"/g, '""')}"` : safe
 }
 
 // Prospects
@@ -1934,13 +1936,29 @@ on('DELETE', '/views/:id', ({ params }) => {
 const PUBLIC = new Set(['/health', '/auth/login', '/auth/register', '/auth/demo'])
 
 // Import / export
+const MOCK_EXPORT_HEADERS = {
+  prospects: ['Name', 'Company', 'Email', 'Phone', 'Website', 'Source', 'Stage', 'Value', 'Probability', 'Expected close date', 'Tags', 'Lead score', 'Last contacted', 'Lost reason', 'Notes', 'Created'],
+  tasks: ['Title', 'Status', 'Priority', 'Due date', 'Estimate (min)', 'Project', 'Prospect', 'Tags', 'Repeats', 'Tracked (min)', 'Completed at', 'Created', 'Description'],
+}
 on('GET', '/export/:entity', ({ params }) => {
   const entity = params[0]
+  // Same columns, in the same order, as backend/src/import-export/import-export.service.ts (exportProspects / exportTasks).
+  const day = (v: string | null | undefined) => (v ? v.slice(0, 10) : '')
   const rows =
     entity === 'prospects'
-      ? [['Name', 'Company', 'Email', 'Stage', 'Value', 'Expected close date', 'Tags'], ...db.prospects.map((p) => [p.name, p.company, p.email, p.stage, p.value, p.expectedCloseDate ?? '', p.tags])]
+      ? [
+          MOCK_EXPORT_HEADERS.prospects,
+          ...db.prospects.map(viewProspect).map((p) => [
+            p.name, p.company, p.email, p.phone, p.website, p.source, p.stage, p.value, p.probability, p.expectedCloseDate, p.tags, p.score, day(p.lastContactedAt), p.lostReason, p.notes, day(p.createdAt),
+          ]),
+        ]
       : entity === 'tasks'
-        ? [['Title', 'Status', 'Priority', 'Due date'], ...db.tasks.filter((t) => !t.parentId).map((t) => [t.title, t.status, t.priority, t.dueDate ?? ''])]
+        ? [
+            MOCK_EXPORT_HEADERS.tasks,
+            ...db.tasks.filter((t) => !t.parentId).map(viewTask).map((t) => [
+              t.title, t.status, t.priority, t.dueDate, t.estimateMinutes, t.projectName, t.prospectName, t.tags, t.recurrenceLabel, t.trackedMinutes, day(t.completedAt), day(t.createdAt), t.description,
+            ]),
+          ]
         : null
   if (!rows) return error(400, 'Unknown export')
   const body = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n'

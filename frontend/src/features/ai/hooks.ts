@@ -24,7 +24,19 @@ export function useAiStatus() {
   })
 }
 
-/** True only when the backend reports AI as enabled. Every AI surface is gated on this. */
+/**
+ * "Check again": asks the backend for a fresh check of the AI service (its answer is otherwise cached
+ * for ~30 s, so a key added a moment ago still read as disabled) and stores the result.
+ */
+export function useRecheckAiStatus() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.ai.status(true).catch(() => AI_DISABLED_STATUS),
+    onSuccess: (status) => qc.setQueryData(qk.aiStatus, status),
+  })
+}
+
+/** True only when the backend reports AI as enabled. Every surface that calls a model is gated on this. */
 export function useAiEnabled() {
   return useAiStatus().data?.enabled === true
 }

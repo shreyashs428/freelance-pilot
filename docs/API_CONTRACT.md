@@ -154,7 +154,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `GET /api/search?q=` → `{ tasks: Task[], prospects: Prospect[], projects: Project[] }` (max 5 each)
 
 ### AI (proxied to the AI service)
-- `GET /api/ai/status` → `{ enabled: boolean, providers: string[] /* e.g. ['claude','groq'] */, primary: string|null }`. `enabled=false` when the AI service is unreachable or has no keys — the frontend then hides all AI UI.
+- `GET /api/ai/status?refresh=true|…` → `{ enabled: boolean, providers: string[] /* e.g. ['claude','groq'] */, primary: string|null }`. `enabled=false` when the AI service is unreachable or has no keys — the frontend then hides only the features that call a model (copilot, briefing, insights, task breakdown, email and proposal drafts, "ask the copilot" buttons); knowledge-base search (Retrieval playground), copilot memories and the usage report stay visible, since they work without a key. The answer is cached (`AI_STATUS_CACHE_MS`, 30 s; 5 s while unreachable); `refresh=true` re-checks the AI service first (Settings → "Check again"), and a `503 AI_DISABLED` from the AI service drops the cached value at once (Round 15).
 - `GET /api/ai/conversations` → `Conversation[]` (newest first)
 - `GET /api/ai/conversations/:id` → `Conversation & { messages: ChatMessage[] }`
 - `DELETE /api/ai/conversations/:id` → `{ ok: true }`
@@ -695,3 +695,11 @@ Shapes are unchanged except where marked new. What each side can now rely on:
 - **Agent tool `get_receivables`** reports money owed in other currencies (`otherCurrencies` of `GET /api/invoices/summary`) after the headline figure, or on its own when nothing is owed in the user's currency (it used to answer "Nobody owes you money right now"). The model view gains `otherCurrencies`, and every compact invoice the tools return carries its `currency`.
 - **Chat context.** The web app sends `context.entityType`/`entityId` only when the id is a UUID (a stale link such as `/prospects/abc` or `?task=xyz` made every chat turn fail with `400`), and cuts `context.page` to 300 characters.
 - **Mock server (`VITE_MOCK=true`)** matches the backend with AI off: only routes that call a model (`POST /ai/chat`, `/ai/briefing`, `/ai/draft-email`, `/ai/proposals`, `/ai/insights/prospect/:id`, `/ai/tasks/:id/breakdown`) answer `503 AI_DISABLED`; conversations, feedback, usage, memories and the RAG routes keep working. Its task import keeps the mapped status and priority.
+
+## Round 15 (bug round 10): final sweep
+
+- `GET /api/ai/status?refresh=true` re-checks the AI service instead of answering from the backend's cache; any `503 AI_DISABLED` answer of the AI service (model routes and the chat stream) also drops the cached on/off state, so the next status read asks the AI service again instead of repeating "enabled" for up to 30 s.
+- With AI off the web app hides only model-calling features: the Retrieval playground and the Settings memory and usage cards are shown (their routes always worked without a key).
+- RAG corpus: `GET /api/knowledge/corpus?since=` returns every item (not only those with a newer `updatedAt`) when the user's records were replaced or rewritten after `since` without their timestamps moving: the demo reset (`POST /api/auth/demo` re-seeds with dates in the past) and a currency change (amounts in the text). Tombstones of the replaced rows are still listed in `deletedIds`. Internal field `users.corpusResetAt`; no response shape changed.
+- Mock server (`VITE_MOCK=true`): `GET /export/prospects|tasks` writes the same columns, in the same order and cell format, as the real export.
+- Docker: nginx accepts bodies up to 5 MB (the API's CSV import limit is 4 MB).

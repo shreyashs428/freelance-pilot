@@ -57,6 +57,8 @@ export class SeedService {
         user.timezone = defaultDemoTimezone();
         Object.assign(user, DEMO_BILLING);
         user.updatedAt = now.toISOString();
+        // The new rows carry dates from the past: tell the RAG corpus to resend everything (see User.corpusResetAt).
+        user.corpusResetAt = new Date().toISOString();
         user = await m.save(user);
       } else {
         user = await m.save(

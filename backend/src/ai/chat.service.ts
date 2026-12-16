@@ -10,7 +10,7 @@ import { SseParser, sseFrame } from '../common/utils/sse-parser';
 import { titleFrom } from '../common/utils/text';
 import { lastNDays, localClock, localDate, startOfLocalDay } from '../common/utils/time';
 import type { User } from '../users/user.entity';
-import { AiClient, AiUnreachableError, mapAiError } from './ai-client.service';
+import { AiClient, AiUnreachableError } from './ai-client.service';
 import { ChatMessage } from './chat-message.entity';
 import { Conversation, type PendingAction } from './conversation.entity';
 import { ChatDto, FeedbackDto, RenameConversationDto, UsageQueryDto } from './ai.dto';
@@ -368,7 +368,7 @@ export class ChatService {
     try {
       const upstream = await this.ai.openStream('/v1/agent/chat', body, upstreamAbort.signal);
       if (!upstream.ok || !upstream.body) {
-        const err = mapAiError(upstream.status, await upstream.text().catch(() => ''));
+        const err = this.ai.mapError(upstream.status, await upstream.text().catch(() => ''));
         emit({ type: 'error', message: ChatService.errorText(err) });
         emit({ type: 'done' });
       } else {

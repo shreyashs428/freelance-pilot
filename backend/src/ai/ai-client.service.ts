@@ -112,6 +112,19 @@ export class AiClient {
     this.statusCache = null;
   }
 
+  /**
+   * `mapAiError` for an answer of this service. A `503 AI_DISABLED` means the AI service has no
+   * provider (any more), so the cached on/off state is dropped: otherwise `GET /api/ai/status` kept
+   * saying "enabled" for up to AI_STATUS_CACHE_MS and the web app showed the copilot again.
+   */
+  mapError(status: number, bodyText: string): HttpException {
+    const err = mapAiError(status, bodyText);
+    if (err.getStatus() === HttpStatus.SERVICE_UNAVAILABLE && (err.getResponse() as { error?: unknown })?.error === AI_DISABLED_BODY.error) {
+      this.invalidateStatus();
+    }
+    return err;
+  }
+
   /** Throws 503 AI_DISABLED unless the AI service reports a configured provider. */
   async requireEnabled(): Promise<void> {
     if (!(await this.status()).enabled) throw aiDisabled();
@@ -143,7 +156,7 @@ export class AiClient {
       timeoutMs: opts.timeoutMs,
     });
     const text = await res.text();
-    if (!res.ok) throw mapAiError(res.status, text);
+    if (!res.ok) throw this.mapError(res.status, text);
     if (!text) return null as T;
     try {
       return JSON.parse(text) as T;

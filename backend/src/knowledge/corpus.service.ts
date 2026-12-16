@@ -195,7 +195,10 @@ export class CorpusService {
       });
     }
 
-    const filtered = cutoff ? items.filter((i) => i.updatedAt > cutoff) : items;
+    // After a reset (the demo account re-seeded with historical dates) everything is new to an index
+    // synced before it, whatever its `updatedAt` says; the tombstones above still remove the old rows.
+    const resetSinceLastSync = !!(cutoff && user.corpusResetAt && user.corpusResetAt > cutoff);
+    const filtered = cutoff && !resetSinceLastSync ? items.filter((i) => i.updatedAt > cutoff) : items;
     const live = new Set(items.map((i) => i.id));
     const deletedIds = [...new Set(tombstones.map((t) => t.corpusId))].filter((id) => !live.has(id));
     return { userId, generatedAt, deletedIds, items: filtered };

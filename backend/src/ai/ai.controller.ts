@@ -17,9 +17,10 @@ export class AiController {
     private readonly chat: ChatService,
   ) {}
 
+  /** `?refresh=true` skips the cached answer (Settings' "Check again" right after adding a key or restarting the AI service). */
   @Get('status')
-  status() {
-    return this.ai.status();
+  status(@Query('refresh') refresh?: string) {
+    return this.ai.status(refresh === 'true');
   }
 
   // ---- conversations

@@ -249,7 +249,7 @@ export function RetrievalPlayground() {
           <CardHeader title="How retrieval works" />
           <CardBody className="space-y-2 text-[13px] text-fg-muted">
             <p>
-              <span className="font-medium text-fg">1. Rewrite</span> — your question is expanded into a few search queries.
+              <span className="font-medium text-fg">1. Rewrite</span> — your question is expanded into a few search queries (synonyms without an AI key).
             </p>
             <p>
               <span className="font-medium text-fg">2. Hybrid search</span> — keyword (BM25) and semantic (dense) retrieval run in parallel.
@@ -258,7 +258,7 @@ export function RetrievalPlayground() {
               <span className="font-medium text-fg">3. Fuse</span> — Reciprocal Rank Fusion merges both lists.
             </p>
             <p>
-              <span className="font-medium text-fg">4. Rerank</span> — a cross-encoder reorders the top candidates.
+              <span className="font-medium text-fg">4. Rerank</span> — a language model reorders the top candidates (a heuristic scorer when no AI key is set).
             </p>
           </CardBody>
         </Card>

@@ -420,7 +420,8 @@ export const api = {
   },
 
   ai: {
-    status: () => get<AiStatus>('/ai/status'),
+    /** `refresh` asks the backend to re-check the AI service instead of answering from its cache. */
+    status: (refresh = false) => get<AiStatus>('/ai/status', refresh ? { query: { refresh: true } } : undefined),
     conversations: () => get<Conversation[]>('/ai/conversations'),
     conversation: (id: ID) => get<ConversationDetail>(`/ai/conversations/${enc(id)}`),
     deleteConversation: (id: ID) => del(`/ai/conversations/${enc(id)}`),

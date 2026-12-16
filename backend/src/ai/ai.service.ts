@@ -18,8 +18,8 @@ export class AiService {
     private readonly ai: AiClient,
   ) {}
 
-  status(): Promise<AiStatus> {
-    return this.ai.status();
+  status(refresh = false): Promise<AiStatus> {
+    return this.ai.status(refresh);
   }
 
   private profile(user: User) {

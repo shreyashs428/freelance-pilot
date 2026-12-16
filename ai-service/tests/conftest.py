@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from typing import Any, AsyncIterator, Callable
 from zoneinfo import ZoneInfo
@@ -20,8 +21,18 @@ TOKEN = "user-jwt-token"
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=ZoneInfo("UTC"))  # a Wednesday
 
 
+# The suite must not depend on the shell it runs in: a developer with ANTHROPIC_API_KEY (or APP_ENV,
+# EMBEDDINGS_PROVIDER, RAG_*...) exported got failing tests, and tests that expect "no provider"
+# would have called the real API with that key. Settings read the process environment, so every
+# variable that maps to a setting is removed before any test (or `app.main`, which builds an app at
+# import) reads it, and `make_settings` passes every field explicitly (init values beat the environment).
+for _name in Settings.model_fields:
+    os.environ.pop(_name.upper(), None)
+_DEFAULTS: dict[str, Any] = {name: field.get_default(call_default_factory=True) for name, field in Settings.model_fields.items()}
+
+
 def make_settings(**overrides: Any) -> Settings:
-    base: dict[str, Any] = {"backend_url": BASE, "app_env": "development", "ai_service_key": "secret-key", "rag_db_path": ":memory:"}
+    base: dict[str, Any] = {**_DEFAULTS, "backend_url": BASE, "app_env": "development", "ai_service_key": "secret-key", "rag_db_path": ":memory:"}
     base.update(overrides)
     return Settings(_env_file=None, **base)
 

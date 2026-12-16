@@ -10,6 +10,14 @@ describe('CSP build plugin', () => {
     expect(inlineScriptHashes(html)).toEqual([`'sha256-${expected}'`])
   })
 
+  it('hashes the script text as the browser sees it, with Windows (CR LF) line ends turned into LF (round 15)', () => {
+    const lf = '<script>\n  var t = 1;\n  document.title = t;\n</script>'
+    const expected = createHash('sha256').update('\n  var t = 1;\n  document.title = t;\n').digest('base64')
+    expect(inlineScriptHashes(lf)).toEqual([`'sha256-${expected}'`])
+    expect(inlineScriptHashes(lf.replace(/\n/g, '\r\n'))).toEqual([`'sha256-${expected}'`])
+    expect(inlineScriptHashes(lf.replace(/\n/g, '\r'))).toEqual([`'sha256-${expected}'`])
+  })
+
   it('builds a strict policy with optional API origin', () => {
     const csp = buildCsp({ scriptHashes: ["'sha256-abc'"], connect: ['https://api.example.com'] })
     expect(csp).toContain("script-src 'self' 'sha256-abc'")

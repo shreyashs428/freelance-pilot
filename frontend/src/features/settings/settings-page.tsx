@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Page, PageHeader } from '@/components/page'
 import { Avatar, Badge, Button, Card, CardHeader, Field, Input, Select, Skeleton, Textarea } from '@/components/ui'
-import { useAiEnabled, useAiStatus } from '@/features/ai/hooks'
+import { useAiStatus, useRecheckAiStatus } from '@/features/ai/hooks'
 import { api } from '@/lib/api'
 import { CURRENCIES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/format'
@@ -277,7 +277,8 @@ function AppearanceCard() {
 }
 
 function AiStatusCard() {
-  const { data, isLoading, refetch, isFetching } = useAiStatus()
+  const { data, isLoading } = useAiStatus()
+  const recheck = useRecheckAiStatus()
   return (
     <Card>
       <CardHeader
@@ -285,7 +286,7 @@ function AiStatusCard() {
         icon={<Bot />}
         description="Status reported by the server."
         action={
-          <Button size="xs" variant="ghost" onClick={() => refetch()} loading={isFetching}>
+          <Button size="xs" variant="ghost" onClick={() => recheck.mutate()} loading={recheck.isPending}>
             Check again
           </Button>
         }
@@ -324,7 +325,6 @@ function AiStatusCard() {
 }
 
 export default function SettingsPage() {
-  const ai = useAiEnabled()
   return (
     <Page title="Settings">
       <PageHeader title="Settings" description="Your profile, preferences and integrations." />
@@ -339,16 +339,13 @@ export default function SettingsPage() {
           <StaggerItem>
             <AccountCard />
           </StaggerItem>
-          {ai && (
-            <StaggerItem>
-              <MemoryCard />
-            </StaggerItem>
-          )}
-          {ai && (
-            <StaggerItem>
-              <UsageCard />
-            </StaggerItem>
-          )}
+          {/* Stored data: memories and past usage are readable and editable with AI off (only model calls need a key). */}
+          <StaggerItem>
+            <MemoryCard />
+          </StaggerItem>
+          <StaggerItem>
+            <UsageCard />
+          </StaggerItem>
         </div>
         <div className="space-y-4">
           <StaggerItem>

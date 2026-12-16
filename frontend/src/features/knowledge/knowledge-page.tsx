@@ -6,7 +6,6 @@ import { ShowMore } from '@/components/show-more'
 import { useProgressiveList } from '@/hooks/use-progressive-list'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Tabs, Tag } from '@/components/ui'
-import { useAiEnabled } from '@/features/ai/hooks'
 import { useDebounce } from '@/hooks/use-debounce'
 import { KIND_META } from '@/lib/constants'
 import { formatRelativeTime } from '@/lib/format'
@@ -69,8 +68,8 @@ function DocRow({ d }: { d: KnowledgeDocSummary }) {
 
 export default function KnowledgePage() {
   const [params, setParams] = useSearchParams()
-  const ai = useAiEnabled()
-  const tab = ai && params.get('tab') === 'playground' ? 'playground' : 'docs'
+  // Knowledge-base search runs in the AI service without a model key, so the playground is shown with AI off too.
+  const tab = params.get('tab') === 'playground' ? 'playground' : 'docs'
   const layout = params.get('layout') === 'list' ? 'list' : 'grid'
   const qRaw = params.get('q') ?? ''
   const kind = (params.get('kind') ?? '') as KnowledgeKind | ''
@@ -102,19 +101,17 @@ export default function KnowledgePage() {
           </Button>
         }
       />
-      {ai && (
-        <Tabs
-          variant="underline"
-          className="mb-5"
-          label="Knowledge sections"
-          value={tab}
-          onChange={(v) => set('tab', v === 'docs' ? '' : v)}
-          items={[
-            { value: 'docs', label: 'Documents', icon: <BookOpenText />, count: docs.data?.length },
-            { value: 'playground', label: 'Retrieval playground', icon: <FlaskConical /> },
-          ]}
-        />
-      )}
+      <Tabs
+        variant="underline"
+        className="mb-5"
+        label="Knowledge sections"
+        value={tab}
+        onChange={(v) => set('tab', v === 'docs' ? '' : v)}
+        items={[
+          { value: 'docs', label: 'Documents', icon: <BookOpenText />, count: docs.data?.length },
+          { value: 'playground', label: 'Retrieval playground', icon: <FlaskConical /> },
+        ]}
+      />
       {tab === 'playground' ? (
         <RetrievalPlayground />
       ) : (

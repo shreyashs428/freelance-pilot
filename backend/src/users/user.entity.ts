@@ -58,4 +58,13 @@ export class User extends BaseRow {
   /** Set when the user hides the getting-started checklist. */
   @Column({ type: 'varchar', length: 30, nullable: true })
   onboardingDismissedAt: string | null;
+
+  /**
+   * When every RAG corpus item changed without its row's `updatedAt` moving: the demo reset (all records
+   * replaced by rows dated in the past) or a currency change (amounts in the text). The corpus then sends
+   * every item to a sync whose watermark is older; otherwise the demo's index was left empty (only the
+   * old rows' tombstones arrived) and amounts kept the old currency.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  corpusResetAt: string | null;
 }

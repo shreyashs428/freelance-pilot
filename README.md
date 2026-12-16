@@ -44,11 +44,11 @@ In production (or `docker compose up`) the built React app is served by nginx on
   - Pipeline questions ("which deals are going cold?", "what's my forecast?"), duplicate clean-up (merges only after you confirm) and template rendering.
 - **Polish:** dark and light themes, command palette (Ctrl+K), keyboard shortcuts (`?`), animations that respect reduced-motion, mobile layout.
 
-The app works fully with **no AI key**: AI surfaces are hidden, and retrieval still runs locally.
+The app works fully with **no AI key**: the copilot and the other features that call a language model (briefing, insights, task breakdown, email and proposal drafts) are hidden, while knowledge-base search (the Retrieval playground), the copilot's memories and the usage report keep working, because retrieval runs locally.
 
 ## AI architecture in one paragraph
 
-The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. Around the loop: per-user long-term memory ranked into the prompt, dynamic tool selection (BM25 over tool docs, ~18 of 53 tools offered per turn), prompt-injection guardrails (scan, defang and fence untrusted text; write tools may only target ids seen in the run), a retrieval cache with near-duplicate matching, and per-run telemetry. Offline evals report Recall@k, MRR and nDCG for retrieval and tool-selection recall for the agent. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
+The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback to the next provider; 53 tools, steps that delete, merge or bulk-change records wait for the user's confirmation). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: a rule-based router decides before the first model turn whether to **pre-retrieve** context, and the agent can still call `search_knowledge` itself and search again. Queries get **self-querying** metadata filters (dates, source types, prospects), then **multi-query rewriting** and **HyDE** from a model (rule-based synonym expansion without a key). Search is **hybrid BM25 (SQLite FTS5) + dense embeddings** (Gemini or Voyage, or a local feature-hashing embedder without a key) fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking** (a heuristic reranker without a key), a score threshold that **abstains** when nothing matches well, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally (watermark, content hashes and tombstones), is isolated per user, and answers carry `[n]` citations that are checked while they stream. Around the loop: per-user long-term memory ranked into the prompt, a live plan for multi-step requests (`update_plan`), dynamic tool selection (BM25 over tool descriptions, ~18 of 53 tools offered per turn), prompt-injection guardrails (scan, defang and fence untrusted text; write tools may only target ids seen in the run), a retrieval cache with near-duplicate matching, and per-run telemetry. Offline evals report Recall@k, MRR and nDCG for retrieval and tool-selection recall for the agent. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
 
 ## Production readiness
 
@@ -76,9 +76,9 @@ cd freelance-pilot
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # installs everything, creates .env files
 ```
 
-Then edit the two `.env` files:
+Then, optionally, edit the two `.env` files (the defaults run as they are on your own machine):
 
-1. `backend\.env` and `ai-service\.env`: set the **same** random string as `AI_SERVICE_KEY` in both, and set `JWT_SECRET` in `backend\.env`.
+1. `backend\.env` and `ai-service\.env`: to protect the AI service, set the **same** random string as `AI_SERVICE_KEY` in both (never in only one of them), and set `JWT_SECRET` in `backend\.env` (an insecure built-in secret is used in development otherwise).
 2. `ai-service\.env`: add any AI key you have (`ANTHROPIC_API_KEY`, `GROQ_API_KEY` or `GEMINI_API_KEY`). Leave them empty to run without AI.
 
 Start everything:
@@ -92,10 +92,10 @@ Open http://localhost:5173 and press **Try the demo** for an account filled with
 <details><summary>Manual steps (three terminals)</summary>
 
 ```powershell
-# 1) AI service
-cd ai-service; py -m venv .venv; .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt; copy .env.example .env
-uvicorn app.main:app --reload --port 8000
+# 1) AI service (the venv's python is called directly: Activate.ps1 is blocked by the default execution policy)
+cd ai-service; py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt; copy .env.example .env
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 
 # 2) Backend
 cd backend; npm install; copy .env.example .env; npm run start:dev
@@ -106,6 +106,8 @@ cd frontend; npm install; npm run dev
 </details>
 
 ## Run it on macOS / Linux
+
+Needs **Node.js 22+** and **Python 3.11+** (`python3 --version`; use e.g. `python3.12` below if your default is older).
 
 ```bash
 (cd ai-service && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && cp .env.example .env)

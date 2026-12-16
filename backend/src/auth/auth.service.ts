@@ -75,6 +75,9 @@ export class AuthService {
         // Drafts have not been sent to anyone yet: they follow the profile's currency. Sent and paid
         // invoices keep the currency they were issued in.
         await m.update(Invoice, { userId: u.id, status: 'draft' }, { currency: dto.currency });
+        // Deal values, budgets and rates are written into the RAG corpus with the currency, but no row's
+        // updatedAt changes: have the next sync resend every item (see User.corpusResetAt).
+        u.corpusResetAt = new Date().toISOString();
       }
       if (dto.timezone !== undefined) u.timezone = dto.timezone;
       if (dto.businessName !== undefined) u.businessName = cleanText(dto.businessName);

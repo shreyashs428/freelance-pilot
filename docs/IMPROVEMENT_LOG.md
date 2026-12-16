@@ -2,6 +2,28 @@
 
 One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 find and fix bugs.
 
+## Summary of all rounds
+
+| Round | Theme | Found | Fixed / changed |
+|---|---|---|---|
+| 1 | Getting paid: invoices, receivables, UI polish | 10 gaps | 12 changes |
+| 2 | Agent depth: memory, planning, guardrails, observability | 9 gaps | 13 changes |
+| 3 | Daily productivity: recurring tasks, calendar, notifications, saved views, focus mode | 8 gaps | 13 changes |
+| 4 | CRM and pipeline intelligence: analytics, forecast, going-cold deals, import/export, merge, templates, RAG proposals | 8 gaps | 12 changes |
+| 5 | Production readiness: security, CI, Docker, onboarding, timesheets, income goal | 9 gaps | 13 changes |
+| 6 | Bug fixes 1/10: auth, sessions and data isolation | 9 bugs | 9 fixed |
+| 7 | Bug fixes 2/10: dates, times and time zones | 12 bugs | 12 fixed |
+| 8 | Bug fixes 3/10: money, numbers and dates | 16 bugs | 16 fixed |
+| 9 | Bug fixes 4/10: the agent loop, its stream and recovery | 11 bugs | 11 fixed |
+| 10 | Bug fixes 5/10: the RAG pipeline and agent-loop leftovers | 16 bugs | 16 fixed (2 limits noted, not bugs fixed) |
+| 11 | Bug fixes 6/10: web app state, caches and data flow | 13 bugs | 13 fixed |
+| 12 | Bug fixes 7/10: forms, validation and keyboard handling | 15 bugs | 15 fixed |
+| 13 | Bug fixes 8/10: backend robustness (imports, limits, cascades, error shapes) | 11 bugs | 11 fixed (1 open issue, fixed in 14) |
+| 14 | Bug fixes 9/10: cross-service contracts and no-AI-key mode | 9 bugs | 9 fixed (3 leftovers, fixed in 15) |
+| 15 | Bug fixes 10/10: final sweep (setup and deploy files, AI-off mode, RAG freshness) | 12 bugs | 12 fixed |
+
+Tests at the end of round 15: backend unit 150, backend e2e 202, AI service 432, frontend 265.
+
 ## Round 0: initial build
 - Three services built against docs/API_CONTRACT.md: React frontend, NestJS backend, FastAPI agent with hybrid RAG.
 
@@ -511,3 +533,39 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - Frontend: 260 passed (44 files; was 254), new `contract-round14.test.ts` (6: copilot context ids and page length, repeat-rule samples, mock 503s with AI off, overdue-task href, imported status/priority); the 4 that cover changed behaviour fail on the previous commit.
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; unchanged) clean; smoke run of backend + AI service (no keys) on a fresh database with the demo user: the task export re-imported with Repeats and Completed at mapped and no warnings, overdue-task actions link to `/tasks?task=<id>`, memories 200 and briefing 503 with AI off.
 - Not changed: the Knowledge "Retrieval playground" and the Settings memory/usage cards stay hidden when AI is off, as the contract says ("the frontend then hides all AI UI"), although the RAG routes would work without a key.
+
+## Round 15: Bug fixes 10/10 – final sweep: setup and deploy files, AI-off mode and RAG freshness
+
+### Found
+- Backend RAG corpus: after the demo account was reset (the second "Try the demo"), the search index was left empty. The re-seeded rows carry dates in the past, so the incremental sync (`?since=` the last watermark) received only the tombstones of the old rows and deleted all 187 items (smoke run: `received=0 deleted=187`). Knowledge search and the copilot's grounding found nothing.
+- Backend RAG corpus: changing the profile currency never reached the index. Deal values, budgets and rates are written into the corpus text with the currency, but no row's `updatedAt` moves, so the index kept "18,000 USD" after the switch to EUR.
+- Backend/web app: Settings → AI copilot → "Check again" refetched `GET /api/ai/status`, which the backend answers from a 30-second cache, so a key added a moment ago still read as "Disabled".
+- Leftover (Round 14): the backend's cached AI on/off state stayed "enabled" for up to 30 s after the AI service answered `503 AI_DISABLED`; the web app's own re-check 30 s later could then show the copilot again.
+- Leftover (Round 14): with AI off, the Knowledge "Retrieval playground" and the Settings "Copilot memory" and "Copilot usage" cards were hidden, although their routes work without a key. The playground's help text also said a "cross-encoder" reranks results; the service uses an LLM listwise reranker or, without a key, a heuristic one.
+- Leftover (Round 14): the mock server's CSV export had 7 of the real 16 prospect columns and 4 of the 13 task columns, and wrote lists ("a; b") and padded values without the quotes the real export uses.
+- Frontend CSP build plugin (`vite-plugins/csp.ts`): inline scripts were hashed as they are in `index.html`. On a Windows checkout (Git's default `autocrlf`) the file has CR LF line ends, but browsers hash the script text after turning CR LF into LF, so the built app's CSP blocked its own theme script (a theme flash and a CSP error on every load).
+- Docker (`frontend/docker/nginx.conf`): `client_max_body_size 3m` was below the API's 4 MB CSV-import limit, so a large import got nginx's HTML `413` page instead of the API's answer.
+- `scripts/dev.ps1`: the repo path was quoted into each window's command (`"cd '$root\…'"`), which broke for a folder name with an apostrophe (`C:\Users\O'Brien\…`); the windows also relied on the machine's execution policy for `Activate.ps1`/`npm.ps1`, and nothing said that setup had not been run.
+- `scripts/setup.ps1`: `$ErrorActionPreference = 'Stop'` does not cover programs such as npm and pip, so a failed install carried on and printed "Done"; there was no check for Node.js 22+ or Python 3.11+.
+- AI service tests: `make_settings()` still read the process environment, so a developer with `ANTHROPIC_API_KEY` (or `APP_ENV`, `EMBEDDINGS_PROVIDER`…) exported got failing tests (`test_health_without_keys_reports_ai_disabled`), and tests expecting no provider could have called the real API with that key.
+- Docs: the README's manual Windows steps ran `Activate.ps1` (blocked by the default execution policy), presented `AI_SERVICE_KEY`/`JWT_SECRET` as required in development and did not say which Python the macOS/Linux steps need; the README's "no AI key" sentence, `ai-service/.env.example` and `ai-service/README.md` said every AI route or surface goes away without a key; the AI architecture paragraph did not say which stages fall back to heuristics without a key.
+
+### Fixed
+- New `users.corpusResetAt`: set by the demo re-seed and by a currency change; `CorpusService.build` returns every item to a sync whose `since` is older than it (tombstones are still listed, the AI service skips unchanged hashes).
+- `GET /api/ai/status?refresh=true` calls `AiClient.status(true)`; new `useRecheckAiStatus()` behind "Check again".
+- New `AiClient.mapError()` (used by `request()` and the chat stream) drops the cached status on any `503 AI_DISABLED`.
+- Knowledge page always shows the Documents / Retrieval playground tabs; Settings always shows the memory and usage cards; the playground's "How retrieval works" names the real rerankers and the keyless fallbacks.
+- Mock `GET /export/:entity` writes the real column lists (`MOCK_EXPORT_HEADERS`) from the prospect/task views, and its `csvCell` follows the backend's quoting.
+- `inlineScriptHashes` normalises CR LF and lone CR to LF before hashing.
+- nginx `client_max_body_size 5m` (above the 4 MB import limit and the 2 MB upload), with a comment tying it to `IMPORT_BODY_LIMIT`.
+- `dev.ps1` starts each window with `-WorkingDirectory` and its own `-ExecutionPolicy Bypass`, runs uvicorn through the venv's `python.exe`, and stops early when setup has not run; `dev.sh` does the same setup check.
+- `setup.ps1` checks `$LASTEXITCODE` after every install (`Assert-Success`), checks Node.js 22+ and Python 3.11+, uses `py -3` (or `python`) and literal paths.
+- `tests/conftest.py` removes every settings variable from the environment at collection and passes every field to `Settings` explicitly.
+- README: Windows manual steps without `Activate.ps1`, optional `.env` edits explained, Python 3.11+ for macOS/Linux, the no-key behaviour, and the AI paragraph checked against the code (router + pre-retrieval, self-querying filters, multi-query/HyDE or synonyms, FTS5 BM25 + dense (Gemini/Voyage/local) with RRF, LLM or heuristic rerank, abstain threshold, MMR, small-to-big, streaming citation check, `update_plan`, 53 tools); `ai-service/.env.example` and `ai-service/README.md` corrected; contract: `refresh`, the "hide only model-calling features" rule and a Round 15 section.
+
+### Tests
+- Backend unit: 150 passed (23 suites; was 147), new `config/deploy-files.spec.ts` (nginx body limit above the API's limits, `setup.ps1` checks each install, `dev.ps1` quotes no path and needs no system-wide script policy). All 3 fail on the previous commit.
+- Backend e2e: 202 passed (23 suites; was 197), new `final-sweep.e2e-spec.ts` (corpus after a demo reset, corpus after a currency change, cached status dropped on `AI_DISABLED` from a model route and from the chat stream, `?refresh=true`). The reset, currency and both cache-drop tests fail on the previous commit (the old controller ignored `refresh`, so that test checks the new query handling).
+- AI service: 432 passed (was 430), new `test_final_round15.py` (no settings variable left in the environment, `make_settings` ignores exported keys); the second fails on the previous commit, and the whole suite now passes with provider keys, `APP_ENV=production` and `RAG_TOP_K` exported (it failed before).
+- Frontend: 265 passed (45 files; was 260), new `final-round15.test.tsx` (playground and memory/usage cards with AI off, "Check again" sends `refresh=true`, mock export columns compared with the real export service's source) and a CR LF case in `vite-plugins/csp.test.ts`. The CR LF, playground, Settings cards and export-columns tests fail on the previous commit; the "Check again" test needs the new `refresh` request.
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; unchanged) clean; `docker compose config` valid; `bash -n scripts/dev.sh` clean (PowerShell is not available here, so the `.ps1` changes are covered by the static checks only). Smoke run of backend + AI service (no keys): "Try the demo" twice → the second sync received 187 items and removed the 187 old ones, and "rate card" still found the rate card; a switch to EUR re-sent the 25 items with amounts ("18,000 EUR"); `GET /api/ai/status?refresh=true` 200; RAG search, stats, memories and usage 200 with AI off.
