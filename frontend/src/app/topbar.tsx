@@ -5,6 +5,8 @@ import { useAiEnabled } from '@/features/ai/hooks'
 import { MOD_LABEL } from '@/hooks/use-hotkeys'
 import { resolveTheme, useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
+import { FocusChip } from '@/features/focus/focus-mode'
+import { NotificationBell } from '@/features/notifications/notification-bell'
 import { TimerPill } from './timer-pill'
 import { UserMenu } from './user-menu'
 
@@ -32,7 +34,9 @@ export function Topbar() {
         <span className="ml-auto hidden text-[11px] sm:inline">{MOD_LABEL} K</span>
       </button>
       <div className="ml-auto flex items-center gap-1.5">
+        <FocusChip />
         <TimerPill />
+        <NotificationBell />
         <DropdownMenu
           label="Create"
           items={[

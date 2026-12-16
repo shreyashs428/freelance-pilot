@@ -5,10 +5,11 @@ import { useProjects } from '@/features/projects/hooks'
 import { useProspects } from '@/features/prospects/hooks'
 import { PRIORITY_META, STATUS_META } from '@/lib/constants'
 import type { CreateDefaults } from '@/stores/ui'
-import { TASK_PRIORITIES, TASK_STATUSES, type TaskInput, type TaskPriority, type TaskStatus } from '@/types'
+import { TASK_PRIORITIES, TASK_STATUSES, type RecurrenceInput, type TaskInput, type TaskPriority, type TaskStatus } from '@/types'
 import { useCreateTask } from './hooks'
+import { RecurrencePicker } from './recurrence-picker'
 
-const empty = (d?: CreateDefaults): TaskInput & { tags: string[] } => ({
+const empty = (d?: CreateDefaults): TaskInput & { tags: string[]; recurrence: RecurrenceInput | null } => ({
   title: d?.title ?? '',
   description: '',
   status: d?.status ?? 'todo',
@@ -18,6 +19,7 @@ const empty = (d?: CreateDefaults): TaskInput & { tags: string[] } => ({
   projectId: d?.projectId ?? null,
   prospectId: d?.prospectId ?? null,
   tags: [],
+  recurrence: null,
 })
 
 export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onClose: () => void; defaults?: CreateDefaults }) {
@@ -89,6 +91,9 @@ export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onC
         </Field>
         <Field label="Prospect">
           <Select value={form.prospectId ?? ''} onChange={(e) => set('prospectId', e.target.value || null)} placeholder="No prospect" options={(prospects.data ?? []).map((p) => ({ value: p.id, label: p.company ? `${p.name} · ${p.company}` : p.name }))} />
+        </Field>
+        <Field label="Repeat" className="sm:col-span-2" hint="Completing a repeating task schedules the next one.">
+          <RecurrencePicker value={form.recurrence} dueDate={form.dueDate ?? null} onChange={(r) => set('recurrence', r)} />
         </Field>
         <Field label="Tags" className="sm:col-span-2">
           <TagInput value={form.tags} onChange={(t) => set('tags', t)} />

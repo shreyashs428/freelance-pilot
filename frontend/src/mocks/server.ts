@@ -3,6 +3,8 @@
 import type {
   Activity,
   AgentEvent,
+  AppNotification,
+  CalendarItem,
   DashboardData,
   FollowUp,
   Invoice,
@@ -14,12 +16,15 @@ import type {
   KnowledgeDocSummary,
   Memory,
   NextAction,
+  NotificationFeed,
   PlanStep,
   Project,
   Prospect,
   ProspectStage,
+  RecurrenceInput,
   RetrievedChunk,
   RunStats,
+  SavedView,
   SourceItem,
   Task,
   TimeEntry,
@@ -28,6 +33,7 @@ import type {
 } from '@/types'
 import { PROSPECT_STAGES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
+import { describeRecurrence, nextOccurrence, normalizeRecurrence } from '@/lib/recurrence'
 import { DEMO_BILLING, iso, isoDate, seed, type DocRow, type InvoiceRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
 
 const STORAGE_KEY = 'fp-mock-db'
@@ -59,6 +65,8 @@ function migrate(d: MockDb): MockDb {
   d.memories ??= []
   d.user = { ...DEMO_BILLING, ...d.user }
   for (const e of d.time) e.invoiceId ??= null
+  d.views ??= []
+  d.readNotifications ??= []
   return d
 }
 function save() {
@@ -77,10 +85,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const minutesOf = (e: { startedAt: string; endedAt: string | null }) =>
   Math.max(0, Math.round(((e.endedAt ? new Date(e.endedAt).getTime() : Date.now()) - new Date(e.startedAt).getTime()) / 60_000))
 
-function viewTask(t: TaskRow): Task {
+function viewTask(row: TaskRow): Task {
+  const { nextOccurrenceId, ...t } = row
   const subs = db.tasks.filter((s) => s.parentId === t.id)
+  const next = nextOccurrenceId ? db.tasks.find((x) => x.id === nextOccurrenceId) : undefined
   return {
     ...t,
+    recurrence: t.recurrence ?? null,
+    recurrenceLabel: t.recurrence ? describeRecurrence(t.recurrence) : null,
+    nextOccurrence: next ? { id: next.id, dueDate: next.dueDate } : null,
     projectName: db.projects.find((p) => p.id === t.projectId)?.name ?? null,
     prospectName: db.prospects.find((p) => p.id === t.prospectId)?.name ?? null,
     subtaskCount: subs.length,
@@ -657,6 +670,38 @@ type Handler = (ctx: { params: string[]; query: URLSearchParams; body: Record<st
 const routes: [string, RegExp, Handler][] = []
 const on = (method: string, path: string, handler: Handler) => routes.push([method, new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler])
 
+// Recurring tasks: completing one creates the next occurrence (mirrors TasksService.onStatusChange).
+function applyTaskPatch(t: TaskRow, body: Record<string, unknown>) {
+  const before = t.status
+  const { recurrence, ...rest } = body
+  if (rest.status && rest.status !== t.status) t.completedAt = rest.status === 'done' ? iso() : null
+  Object.assign(t, rest, { updatedAt: iso() })
+  if (recurrence !== undefined) t.recurrence = recurrence ? normalizeRecurrence(recurrence as RecurrenceInput, t.dueDate) : null
+  onStatusChange(t, before)
+}
+function onStatusChange(t: TaskRow, before: Task['status']) {
+  if (before === t.status || !t.recurrence || t.parentId) return
+  if (t.status === 'done' && !t.nextOccurrenceId) {
+    const due = nextOccurrence(t.recurrence, t.dueDate, today())
+    if (!due) return
+    const next: TaskRow = { ...t, id: newId('t'), status: 'todo', dueDate: due, completedAt: null, nextOccurrenceId: null, position: db.tasks.length, createdAt: iso(), updatedAt: iso() }
+    db.tasks.push(next)
+    for (const s of db.tasks.filter((x) => x.parentId === t.id)) db.tasks.push({ ...s, id: newId('t'), parentId: next.id, status: 'todo', completedAt: null, createdAt: iso(), updatedAt: iso() })
+    t.nextOccurrenceId = next.id
+  } else if (before === 'done' && t.nextOccurrenceId) {
+    const next = db.tasks.find((x) => x.id === t.nextOccurrenceId)
+    if (next && next.status === 'todo' && next.updatedAt === next.createdAt && !db.time.some((e) => e.taskId === next.id)) deleteTasks([next.id])
+    t.nextOccurrenceId = null
+  }
+}
+function deleteTasks(ids: string[]) {
+  const gone = new Set(ids)
+  for (const t of db.tasks) if (t.parentId && gone.has(t.parentId)) gone.add(t.id)
+  db.tasks = db.tasks.filter((t) => !gone.has(t.id))
+  for (const t of db.tasks) if (t.nextOccurrenceId && gone.has(t.nextOccurrenceId)) t.nextOccurrenceId = null
+  for (const e of db.time) if (e.taskId && gone.has(e.taskId)) e.taskId = null
+}
+
 const authResponse = () => json({ accessToken: TOKEN, user: db.user })
 on('GET', '/health', () => json({ status: 'ok', ai: { enabled: AI_ENABLED } }))
 on('POST', '/auth/login', ({ body }) => (body.password === 'wrong' ? error(401, 'Invalid email or password') : authResponse()))
@@ -693,6 +738,9 @@ on('GET', '/tasks', ({ query }) => {
       (!query.get('projectId') || t.projectId === query.get('projectId')) &&
       (!query.get('prospectId') || t.prospectId === query.get('prospectId')) &&
       (includeDone || t.status !== 'done') &&
+      (!query.get('tag') || t.tags.some((x) => x.toLowerCase() === query.get('tag')!.toLowerCase())) &&
+      (query.get('recurring') !== 'true' || !!t.recurrence) &&
+      (query.get('recurring') !== 'false' || !t.recurrence) &&
       matchesQ(q, t.title, t.description) &&
       (!due ||
         (due === 'today' && t.dueDate === t0) ||
@@ -704,6 +752,7 @@ on('GET', '/tasks', ({ query }) => {
 })
 on('POST', '/tasks', ({ body }) => {
   const t: TaskRow = { id: newId('t'), title: String(body.title), description: null, status: 'todo', priority: 'medium', dueDate: null, estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: null, createdAt: iso(), updatedAt: iso(), ...(body as Partial<TaskRow>) }
+  t.recurrence = body.recurrence ? normalizeRecurrence(body.recurrence as RecurrenceInput, t.dueDate) : null
   if (t.status === 'done') t.completedAt = iso()
   db.tasks.push(t)
   return json(viewTask(t), 201)
@@ -712,11 +761,30 @@ on('POST', '/tasks/reorder', ({ body }) => {
   for (const item of body.items as { id: string; status: Task['status']; position: number }[]) {
     const t = db.tasks.find((x) => x.id === item.id)
     if (!t) continue
+    const before = t.status
     if (t.status !== item.status) t.completedAt = item.status === 'done' ? iso() : null
     t.status = item.status
     t.position = item.position
+    onStatusChange(t, before)
   }
   return ok()
+})
+on('POST', '/tasks/bulk', ({ body }) => {
+  const ids = [...new Set((body.ids as string[]) ?? [])]
+  const found = ids.map((id) => db.tasks.find((t) => t.id === id))
+  if (!ids.length || found.some((t) => !t)) return error(404, 'One or more tasks were not found')
+  if (body.action === 'delete') {
+    deleteTasks(ids)
+    return json({ ok: true, updated: 0, deleted: ids.length, spawned: 0, tasks: [] })
+  }
+  const { addTags, ...patch } = (body.patch ?? {}) as Record<string, unknown> & { addTags?: string[] }
+  if (!Object.keys(patch).length && !addTags?.length) return error(400, 'Nothing to change')
+  const countBefore = db.tasks.length
+  for (const t of found as TaskRow[]) {
+    applyTaskPatch(t, patch)
+    if (addTags?.length) t.tags = [...new Set([...t.tags, ...addTags])]
+  }
+  return json({ ok: true, updated: ids.length, deleted: 0, spawned: db.tasks.length - countBefore, tasks: (found as TaskRow[]).map(viewTask) })
 })
 on('GET', '/tasks/:id', ({ params }) => {
   const t = db.tasks.find((x) => x.id === params[0])
@@ -726,12 +794,11 @@ on('GET', '/tasks/:id', ({ params }) => {
 on('PATCH', '/tasks/:id', ({ params, body }) => {
   const t = db.tasks.find((x) => x.id === params[0])
   if (!t) return error(404, 'Task not found')
-  if (body.status && body.status !== t.status) t.completedAt = body.status === 'done' ? iso() : null
-  Object.assign(t, body, { updatedAt: iso() })
+  applyTaskPatch(t, body)
   return json(viewTask(t))
 })
 on('DELETE', '/tasks/:id', ({ params }) => {
-  db.tasks = db.tasks.filter((t) => t.id !== params[0] && t.parentId !== params[0])
+  deleteTasks([params[0]])
   return ok()
 })
 
@@ -1270,6 +1337,141 @@ on('POST', '/ai/rag/reindex', async () => {
 on('POST', '/ai/chat', ({ body, raw }) =>
   new Response(chatStream(body as Parameters<typeof chatStream>[0], raw.signal), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
 )
+
+// Calendar (Round 3)
+function calendarItems(from: string, to: string, types: Set<string>): CalendarItem[] {
+  const t0 = today()
+  const items: CalendarItem[] = []
+  const inRange = (d: string | null | undefined): d is string => !!d && d >= from && d <= to
+  if (types.has('task'))
+    for (const t of db.tasks) {
+      if (!inRange(t.dueDate)) continue
+      const done = t.status === 'done'
+      items.push({ id: `task:${t.id}`, type: 'task', entityId: t.id, title: t.title, date: t.dueDate, time: null, done, overdue: !done && t.dueDate < t0, subtitle: db.projects.find((p) => p.id === t.projectId)?.name ?? db.prospects.find((p) => p.id === t.prospectId)?.name ?? null, priority: t.priority, color: db.projects.find((p) => p.id === t.projectId)?.color ?? null, amount: null, recurrence: t.recurrence ? describeRecurrence(t.recurrence) : null, movable: true, href: `/tasks?task=${t.id}` })
+    }
+  if (types.has('follow_up'))
+    for (const f of db.followUps) {
+      const d = new Date(f.dueAt)
+      const date = isoDate(Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY))
+      if (!inRange(date)) continue
+      items.push({ id: `follow_up:${f.id}`, type: 'follow_up', entityId: f.id, title: f.title, date, time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, done: f.done, overdue: !f.done && d.getTime() < Date.now(), subtitle: db.prospects.find((p) => p.id === f.prospectId)?.name ?? null, priority: null, color: null, amount: null, recurrence: null, movable: true, href: `/prospects/${f.prospectId}` })
+    }
+  if (types.has('invoice'))
+    for (const r of db.invoices) {
+      const inv = viewInvoice(r)
+      if (!inRange(inv.dueDate)) continue
+      items.push({ id: `invoice:${inv.id}`, type: 'invoice', entityId: inv.id, title: `${inv.number} due`, date: inv.dueDate, time: null, done: inv.status === 'paid', overdue: inv.status === 'overdue', subtitle: inv.clientCompany ?? inv.clientName, priority: null, color: null, amount: inv.amountDue, recurrence: null, movable: inv.status !== 'paid', href: `/invoices/${inv.id}` })
+    }
+  if (types.has('project'))
+    for (const p of db.projects) {
+      if (p.status === 'cancelled' || !inRange(p.dueDate)) continue
+      const done = p.status === 'completed'
+      items.push({ id: `project:${p.id}`, type: 'project', entityId: p.id, title: `${p.name} deadline`, date: p.dueDate, time: null, done, overdue: !done && p.dueDate < t0, subtitle: db.prospects.find((x) => x.id === p.prospectId)?.name ?? null, priority: null, color: p.color, amount: null, recurrence: null, movable: true, href: `/projects/${p.id}` })
+    }
+  return items.sort((a, b) => a.date.localeCompare(b.date) || Number(a.done) - Number(b.done) || (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title))
+}
+on('GET', '/calendar', ({ query }) => {
+  const from = query.get('from') ?? today()
+  const to = query.get('to') ?? from
+  if (to < from) return error(400, '`to` must be on or after `from`')
+  const types = new Set(query.get('types')?.split(',').filter(Boolean) ?? ['task', 'follow_up', 'invoice', 'project'])
+  return json({ from, to, today: today(), items: calendarItems(from, to, types) })
+})
+on('POST', '/calendar/reschedule', ({ body }) => {
+  const { type, id, date } = body as { type: CalendarItem['type']; id: string; date: string }
+  if (type === 'task') {
+    const t = db.tasks.find((x) => x.id === id)
+    if (!t) return error(404, 'Task not found')
+    applyTaskPatch(t, { dueDate: date })
+  } else if (type === 'follow_up') {
+    const f = db.followUps.find((x) => x.id === id)
+    if (!f) return error(404, 'Follow-up not found')
+    const old = new Date(f.dueAt)
+    const [y, m, d] = date.split('-').map(Number)
+    f.dueAt = new Date(y, m - 1, d, old.getHours(), old.getMinutes()).toISOString()
+  } else if (type === 'invoice') {
+    const r = db.invoices.find((x) => x.id === id)
+    if (!r) return error(404, 'Invoice not found')
+    if (r.status === 'paid') return error(409, 'This invoice is paid; its due date can’t change.', 'Conflict')
+    r.dueDate = date
+    r.updatedAt = iso()
+  } else {
+    const p = db.projects.find((x) => x.id === id)
+    if (!p) return error(404, 'Project not found')
+    p.dueDate = date
+    p.updatedAt = iso()
+  }
+  const item = calendarItems(date, date, new Set([type])).find((i) => i.entityId === id)
+  return item ? json(item) : error(404, 'Item not found')
+})
+
+// Notifications (Round 3)
+function notificationFeed(): NotificationFeed {
+  const t0 = today()
+  const midnight = (d: string) => {
+    const [y, m, day] = d.split('-').map(Number)
+    return new Date(y, m - 1, day).toISOString()
+  }
+  const items: Omit<AppNotification, 'read'>[] = []
+  for (const t of db.tasks) {
+    if (t.parentId || t.status === 'done' || !t.dueDate || t.dueDate > t0) continue
+    const where = db.projects.find((p) => p.id === t.projectId)?.name
+    const overdue = t.dueDate < t0
+    items.push({ id: `${overdue ? 'task_overdue' : 'task_due'}:${t.id}:${t.dueDate}`, kind: overdue ? 'task_overdue' : 'task_due', severity: overdue ? 'danger' : 'warning', title: `${overdue ? 'Overdue' : 'Due today'}: ${t.title}`, body: overdue ? `Was due ${t.dueDate}${where ? ` · ${where}` : ''}` : `Task${where ? ` · ${where}` : ''}`, at: midnight(overdue ? t.dueDate : t0), href: `/tasks?task=${t.id}`, entity: { type: 'task', id: t.id } })
+  }
+  const endOfToday = new Date(new Date().setHours(24, 0, 0, 0)).toISOString()
+  for (const f of db.followUps) {
+    if (f.done || f.dueAt >= endOfToday) continue
+    const overdue = new Date(f.dueAt).getTime() < Date.now()
+    const name = db.prospects.find((p) => p.id === f.prospectId)?.name ?? 'Unknown'
+    items.push({ id: `${overdue ? 'follow_up_overdue' : 'follow_up_due'}:${f.id}:${f.dueAt.slice(0, 16)}`, kind: overdue ? 'follow_up_overdue' : 'follow_up_due', severity: overdue ? 'danger' : 'info', title: `${overdue ? 'Follow-up overdue' : 'Follow up today'}: ${name}`, body: f.title, at: overdue ? f.dueAt : midnight(t0), href: `/prospects/${f.prospectId}`, entity: { type: 'follow_up', id: f.id } })
+  }
+  for (const r of db.invoices) {
+    const inv = viewInvoice(r)
+    if (inv.daysOverdue <= 0 || inv.status !== 'overdue') continue
+    items.push({ id: `invoice_overdue:${inv.id}:${inv.dueDate}`, kind: 'invoice_overdue', severity: 'danger', title: `${inv.number} is overdue`, body: `$${Math.round(inv.amountDue).toLocaleString('en-US')} from ${inv.clientName}, ${inv.daysOverdue} day${inv.daysOverdue === 1 ? '' : 's'} late`, at: midnight(inv.dueDate), href: `/invoices/${inv.id}`, entity: { type: 'invoice', id: inv.id } })
+  }
+  const rank = { danger: 0, warning: 1, info: 2 }
+  items.sort((a, b) => rank[a.severity] - rank[b.severity] || b.at.localeCompare(a.at))
+  const read = new Set(db.readNotifications)
+  const all = items.slice(0, 60).map((n) => ({ ...n, read: read.has(n.id) }))
+  const ordered = [...all.filter((n) => !n.read), ...all.filter((n) => n.read)]
+  return { generatedAt: iso(), unread: ordered.filter((n) => !n.read).length, items: ordered }
+}
+on('GET', '/notifications', () => json(notificationFeed()))
+on('POST', '/notifications/read', ({ body }) => {
+  if (!body.all && !(body.ids as string[] | undefined)?.length) return error(400, 'Pass `ids` or `all: true`')
+  const ids = body.all ? notificationFeed().items.map((n) => n.id) : (body.ids as string[])
+  db.readNotifications = [...new Set([...db.readNotifications, ...ids])]
+  return json(notificationFeed())
+})
+on('POST', '/notifications/unread', ({ body }) => {
+  const ids = new Set(body.ids as string[])
+  db.readNotifications = db.readNotifications.filter((id) => !ids.has(id))
+  return json(notificationFeed())
+})
+
+// Saved views (Round 3)
+on('GET', '/views', ({ query }) => json(db.views.filter((v) => !query.get('scope') || v.scope === query.get('scope')).sort((a, b) => a.position - b.position)))
+on('POST', '/views', ({ body }) => {
+  const scope = body.scope as SavedView['scope']
+  const name = String(body.name ?? '').trim()
+  if (!name) return error(400, 'Give the view a name')
+  if (db.views.some((v) => v.scope === scope && v.name.toLowerCase() === name.toLowerCase())) return error(409, `You already have a view called “${name}”.`, 'Conflict')
+  const v: SavedView = { id: newId('v'), scope, name, filters: (body.filters as Record<string, string>) ?? {}, position: db.views.filter((x) => x.scope === scope).length, createdAt: iso(), updatedAt: iso() }
+  db.views.push(v)
+  return json(v, 201)
+})
+on('PATCH', '/views/:id', ({ params, body }) => {
+  const v = db.views.find((x) => x.id === params[0])
+  if (!v) return error(404, 'View not found')
+  Object.assign(v, body, { updatedAt: iso() })
+  return json(v)
+})
+on('DELETE', '/views/:id', ({ params }) => {
+  db.views = db.views.filter((v) => v.id !== params[0])
+  return ok()
+})
 
 const PUBLIC = new Set(['/health', '/auth/login', '/auth/register', '/auth/demo'])
 

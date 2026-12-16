@@ -21,6 +21,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   list_prospects: read('Reviewing your pipeline', 'Reviewed your pipeline'),
   get_prospect: read('Opening a prospect', 'Opened a prospect'),
   list_follow_ups: read('Checking follow-ups', 'Checked follow-ups'),
+  get_agenda: read('Reading your calendar', 'Read your calendar'),
+  get_notifications: read('Checking alerts', 'Checked alerts'),
   list_projects: read('Looking at your projects', 'Looked at your projects'),
   list_time_entries: read('Reading your time log', 'Read your time log'),
   get_receivables: read('Checking who owes you money', 'Checked who owes you money'),
@@ -70,6 +72,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   delete_project: { pending: 'Deleting a project', done: 'Deleted a project', invalidates: SCOPES.projects, icon: 'danger' },
   delete_invoice: { pending: 'Deleting a draft invoice', done: 'Deleted a draft invoice', invalidates: SCOPES.invoices, icon: 'danger' },
   bulk_update_tasks: { pending: 'Updating tasks', done: 'Updated tasks', invalidates: SCOPES.tasks, icon: 'danger' },
+  reschedule_item: { pending: 'Rescheduling', done: 'Rescheduled', invalidates: SCOPES.calendar, icon: 'write' },
 
   remember: { pending: 'Saving to memory', done: 'Saved to memory', invalidates: SCOPES.memories, icon: 'memory' },
   forget_memory: { pending: 'Updating my memory', done: 'Forgot a memory', invalidates: SCOPES.memories, icon: 'memory' },

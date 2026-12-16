@@ -1,14 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
-import { useLocation, useOutlet } from 'react-router-dom'
+import { useLocation, useOutlet, useSearchParams } from 'react-router-dom'
 import { BurstLayer } from '@/components/burst'
 import { CopilotLauncher } from '@/features/copilot/copilot-launcher'
 import { CopilotPanel } from '@/features/copilot/copilot-panel'
+import { FocusLayer } from '@/features/focus/focus-mode'
 import { TaskDrawer } from '@/features/tasks/task-drawer'
 import { api } from '@/lib/api'
 import { qk } from '@/lib/query-keys'
 import { useAuthStore } from '@/stores/auth'
+import { useUiStore } from '@/stores/ui'
 import { CommandPalette } from './command-palette'
 import { GlobalCreateDialogs } from './create-dialogs'
 import { GlobalHotkeys } from './global-hotkeys'
@@ -30,6 +32,21 @@ function useSyncMe() {
   useEffect(() => {
     if (data) setUser(data)
   }, [data, setUser])
+}
+
+/** `?task=<id>` (from notifications, the calendar and copied links) opens the task drawer. */
+function TaskDeepLink() {
+  const [params, setParams] = useSearchParams()
+  const openTask = useUiStore((s) => s.openTask)
+  const id = params.get('task')
+  useEffect(() => {
+    if (!id) return
+    openTask(id)
+    const next = new URLSearchParams(params)
+    next.delete('task')
+    setParams(next, { replace: true })
+  }, [id, params, setParams, openTask])
+  return null
 }
 
 /** Top-level path segment + id: page transitions run between pages, not on query-string changes. */
@@ -88,6 +105,8 @@ export function AppLayout() {
       <TaskDrawer />
       <GlobalCreateDialogs />
       <GlobalHotkeys />
+      <FocusLayer />
+      <TaskDeepLink />
     </div>
   )
 }

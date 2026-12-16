@@ -11,9 +11,11 @@ export interface TaskFilterState {
   projectId: string
   prospectId: string
   due: string
+  tag: string
+  recurring: string
 }
 
-export const EMPTY_FILTERS: TaskFilterState = { q: '', priority: '', projectId: '', prospectId: '', due: '' }
+export const EMPTY_FILTERS: TaskFilterState = { q: '', priority: '', projectId: '', prospectId: '', due: '', tag: '', recurring: '' }
 
 export function toApiFilters(f: TaskFilterState, q: string): TaskFilters {
   return {
@@ -22,6 +24,8 @@ export function toApiFilters(f: TaskFilterState, q: string): TaskFilters {
     projectId: f.projectId || undefined,
     prospectId: f.prospectId || undefined,
     due: (f.due || undefined) as TaskFilters['due'],
+    tag: f.tag || undefined,
+    recurring: f.recurring === 'true' ? true : f.recurring === 'false' ? false : undefined,
   }
 }
 
@@ -81,6 +85,26 @@ export function TaskFiltersBar({ value, onChange }: { value: TaskFilterState; on
         options={(prospects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
         className="w-[calc(50%-0.25rem)] sm:w-40"
       />
+      <Select
+        selectSize="sm"
+        aria-label="Filter by schedule"
+        value={value.recurring}
+        onChange={(e) => onChange({ recurring: e.target.value })}
+        placeholder="Any schedule"
+        options={[
+          { value: 'true', label: 'Repeating' },
+          { value: 'false', label: 'One-off' },
+        ]}
+        className="w-[calc(50%-0.25rem)] sm:w-36"
+      />
+      {value.tag && (
+        <span className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent-soft pl-2.5 pr-1 text-[13px] font-medium text-accent">
+          #{value.tag}
+          <button type="button" onClick={() => onChange({ tag: '' })} aria-label={`Remove tag filter ${value.tag}`} className="grid size-5 place-items-center rounded hover:bg-accent/15">
+            <X className="size-3" />
+          </button>
+        </span>
+      )}
       {active && (
         <Button variant="ghost" size="sm" leftIcon={<X />} onClick={() => onChange(EMPTY_FILTERS)}>
           Clear

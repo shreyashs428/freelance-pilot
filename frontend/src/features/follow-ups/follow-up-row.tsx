@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button, CheckCircle, DropdownMenu } from '@/components/ui'
 import { useDeleteFollowUp, useUpdateFollowUp } from '@/features/prospects/hooks'
+import { useHiddenIds } from '@/lib/undo'
 import { CHANNEL_LABELS } from '@/lib/constants'
 import { addDays, formatDateTime, formatRelativeTime, startOfWeek } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -31,10 +32,12 @@ export function nextWeekDate(dueAt: string, now = new Date()) {
 export function FollowUpRow({ f, showProspect = true, index = 0 }: { f: FollowUp; showProspect?: boolean; index?: number }) {
   const update = useUpdateFollowUp()
   const del = useDeleteFollowUp()
+  const hidden = useHiddenIds('follow_up').includes(f.id)
   const Icon = CHANNEL_ICON[f.channel] ?? MessageCircle
   const overdue = !f.done && new Date(f.dueAt).getTime() < Date.now()
   const move = (dueAt: string, label: string) => update.mutate({ id: f.id, patch: { dueAt } }, { onSuccess: () => toast.success(`Rescheduled to ${label}`) })
 
+  if (hidden) return null
   return (
     <motion.li
       layout="position"
@@ -89,7 +92,7 @@ export function FollowUpRow({ f, showProspect = true, index = 0 }: { f: FollowUp
                 { type: 'separator' as const },
               ]
             : []),
-          { label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => del.mutate(f.id) },
+          { label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => del(f) },
         ]}
         trigger={(p) => (
           <Button {...p} size="icon-xs" variant="ghost" aria-label={`More actions for ${f.title}`} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 sm:aria-expanded:opacity-100">

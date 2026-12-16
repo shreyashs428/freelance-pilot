@@ -36,6 +36,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, lazy: page(() => import('@/features/dashboard/dashboard-page')) },
       { path: 'tasks', lazy: page(() => import('@/features/tasks/tasks-page')) },
+      { path: 'calendar', lazy: page(() => import('@/features/calendar/calendar-page')) },
       { path: 'prospects', lazy: page(() => import('@/features/prospects/prospects-page')) },
       { path: 'prospects/:id', lazy: page(() => import('@/features/prospects/prospect-detail-page')) },
       { path: 'follow-ups', lazy: page(() => import('@/features/follow-ups/follow-ups-page')) },

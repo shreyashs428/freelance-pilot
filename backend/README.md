@@ -61,7 +61,10 @@ tuning (`RATE_LIMIT`, `AUTH_RATE_LIMIT`, `RAG_SYNC_DEBOUNCE_MS`, `AI_STATUS_CACH
 | `database` | TypeORM/SQLite setup, `DbService.write()` (serialised transactions), demo seed (`seed/`, `seed.cli.ts`) |
 | `common` | Global JWT guard + `@Public()`, `@CurrentUser()` / `@AccessToken()`, error filter, validators, RAG-sync interceptor, time/text/SSE utilities |
 | `auth` / `users` | Register, login, demo, `GET/PATCH /auth/me` (bcrypt cost 10, emails lower-cased, 10 req/min) |
-| `tasks` | Tasks + one level of subtasks, Kanban positions, reorder, `completedAt` |
+| `tasks` | Tasks + one level of subtasks, Kanban positions, reorder, `completedAt`, recurrence rules (`recurrence.ts`), atomic bulk update/delete |
+| `calendar` | One date-ranged feed of tasks, follow-ups, invoice due dates and project deadlines; reschedule by type |
+| `notifications` | Live alert feed (pure rules in `notifications.ts`) with per-user read state |
+| `views` | Saved filter presets for the tasks and prospects pages |
 | `prospects` | Pipeline, activities, stage-change side effects, lead score, reorder |
 | `follow-ups` | Follow-ups with pending/done/overdue/today filters |
 | `projects` | Projects with task counts and tracked time |
@@ -88,6 +91,8 @@ Errors always have the shape `{ statusCode, message: string | string[], error }`
 - Starting a timer stops the running one. Minutes are rounded; entries of 30 s or more count at least 1 minute.
   Earnings use the project's hourly rate when set, otherwise the user's, billable time only.
 - "Today", "this week" (Monday start) and the 7-day / 6-month series are computed in the user's IANA time zone.
+- Completing a repeating task creates its next occurrence in the same transaction (missed dates are skipped;
+  nothing after `until`). Un-completing it removes that occurrence again if it was never touched.
 
 ## Lead score
 

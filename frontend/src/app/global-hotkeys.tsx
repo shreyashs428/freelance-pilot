@@ -6,7 +6,8 @@ import { useHotkeys } from '@/hooks/use-hotkeys'
 import { qk } from '@/lib/query-keys'
 import { useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
-import type { TimeEntry } from '@/types'
+import type { TaskDetail, TimeEntry } from '@/types'
+import { useFocusStore } from '@/features/focus/focus-store'
 
 export function GlobalHotkeys() {
   const navigate = useNavigate()
@@ -25,6 +26,7 @@ export function GlobalHotkeys() {
     '/': () => ui().setPalette(true),
     'g d': () => navigate('/'),
     'g t': () => navigate('/tasks'),
+    'g a': () => navigate('/calendar'),
     'g p': () => navigate('/prospects'),
     'g f': () => navigate('/follow-ups'),
     'g j': () => navigate('/projects'),
@@ -36,6 +38,13 @@ export function GlobalHotkeys() {
     n: () => ui().openCreate('task'),
     'shift+n': () => ui().openCreate('prospect'),
     t: () => useThemeStore.getState().toggle(),
+    f: () => {
+      const focus = useFocusStore.getState()
+      if (focus.session) return focus.setExpanded(!focus.expanded)
+      const taskId = ui().taskId
+      const task = taskId ? qc.getQueryData<TaskDetail>(qk.task(taskId)) : undefined
+      focus.start(task ? { taskId: task.id, title: task.title, projectId: task.projectId } : { taskId: null, title: 'Deep work' })
+    },
     s: () => {
       const running = qc.getQueryData<TimeEntry | null>(qk.timer)
       if (running) stop.mutate()

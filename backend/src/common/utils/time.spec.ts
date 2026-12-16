@@ -1,6 +1,6 @@
 import {
   addDays, addMonths, isDateString, isValidTimezone, isoWeekday, lastNDays, lastNMonths, localClock, localDate,
-  minutesBetween, monthKey, safeTimezone, startOfLocalDay, startOfWeek, toIso, tzOffsetMs,
+  minutesBetween, monthKey, zonedTimeToUtc, localMinutesOfDay, safeTimezone, startOfLocalDay, startOfWeek, toIso, tzOffsetMs,
 } from './time';
 import { entryMinutes } from '../../time-entries/time-math';
 
@@ -83,5 +83,13 @@ describe('time helpers', () => {
     const now = new Date('2026-01-01T11:00:00Z');
     expect(entryMinutes({ startedAt: '2026-01-01T10:00:00Z', endedAt: null, minutes: 0 }, now)).toBe(60);
     expect(entryMinutes({ startedAt: '2026-01-01T10:00:00Z', endedAt: '2026-01-01T10:30:00Z', minutes: 30 }, now)).toBe(30);
+  });
+
+  it('converts local wall-clock times to UTC across DST changes', () => {
+    expect(zonedTimeToUtc('2026-07-01', 9 * 60 + 30, 'Europe/Berlin').toISOString()).toBe('2026-07-01T07:30:00.000Z');
+    expect(zonedTimeToUtc('2026-12-01', 9 * 60 + 30, 'Europe/Berlin').toISOString()).toBe('2026-12-01T08:30:00.000Z');
+    // US spring-forward day: 10:00 local is already EDT (UTC-4).
+    expect(zonedTimeToUtc('2026-03-08', 600, 'America/New_York').toISOString()).toBe('2026-03-08T14:00:00.000Z');
+    expect(localMinutesOfDay('2026-12-01T08:30:00.000Z', 'Europe/Berlin')).toBe(570);
   });
 });

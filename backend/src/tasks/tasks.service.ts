@@ -6,7 +6,7 @@ import { assertAllOwned, findOwned } from '../common/database/owned';
 import { TASK_STATUSES, type TaskStatus } from '../common/enums';
 import type { OkResponse } from '../common/types';
 import { idsOf, orderCase, whereContains } from '../common/utils/sql';
-import { cleanText, normalizeTags } from '../common/utils/text';
+import { cleanText, likePattern, normalizeTags } from '../common/utils/text';
 import { addDays, localClock } from '../common/utils/time';
 import { addTombstones } from '../knowledge/tombstones';
 import { Project } from '../projects/project.entity';
@@ -15,7 +15,8 @@ import { entryMinutes } from '../time-entries/time-math';
 import { TimeEntry } from '../time-entries/time-entry.entity';
 import type { User } from '../users/user.entity';
 import { Task } from './task.entity';
-import { CreateTaskDto, ReorderTasksDto, TaskQueryDto, UpdateTaskDto } from './tasks.dto';
+import { describeRecurrence, nextOccurrence, normalizeRecurrence, type Recurrence } from './recurrence';
+import { BulkTasksDto, CreateTaskDto, RecurrenceDto, ReorderTasksDto, TaskQueryDto, UpdateTaskDto } from './tasks.dto';
 
 export interface TaskView {
   id: string;
@@ -38,6 +39,20 @@ export interface TaskView {
   subtaskCount: number;
   subtaskDoneCount: number;
   trackedMinutes: number;
+  recurrence: Recurrence | null;
+  /** e.g. "Every 2 weeks on Mon, Thu" (null when not repeating). */
+  recurrenceLabel: string | null;
+  /** The occurrence created when this one was completed. */
+  nextOccurrence: { id: string; dueDate: string | null } | null;
+}
+
+export interface BulkTasksResult {
+  ok: true;
+  updated: number;
+  deleted: number;
+  /** Next occurrences created by completing recurring tasks. */
+  spawned: number;
+  tasks: TaskView[];
 }
 
 export const TASK_STATUS_ORDER = orderCase('t.status', TASK_STATUSES);
@@ -57,7 +72,8 @@ export class TasksService {
     const ids = rows.map((t) => t.id);
     const projectIds = idsOf(rows, (t) => t.projectId);
     const prospectIds = idsOf(rows, (t) => t.prospectId);
-    const [projects, prospects, subs, finished, running] = await Promise.all([
+    const nextIds = idsOf(rows, (t) => t.nextOccurrenceId);
+    const [projects, prospects, subs, finished, running, nexts] = await Promise.all([
       projectIds.length ? manager.find(Project, { select: { id: true, name: true }, where: { userId, id: In(projectIds) } }) : [],
       prospectIds.length ? manager.find(Prospect, { select: { id: true, name: true }, where: { userId, id: In(prospectIds) } }) : [],
       manager
@@ -76,7 +92,9 @@ export class TasksService {
         .groupBy('e.taskId')
         .getRawMany<{ taskId: string; minutes: number }>(),
       manager.find(TimeEntry, { where: { userId, taskId: In(ids), endedAt: IsNull() } }),
+      nextIds.length ? manager.find(Task, { select: { id: true, dueDate: true }, where: { userId, id: In(nextIds) } }) : [],
     ]);
+    const nextDue = new Map(nexts.map((n) => [n.id, n.dueDate]));
     const projectName = new Map(projects.map((p) => [p.id, p.name]));
     const prospectName = new Map(prospects.map((p) => [p.id, p.name]));
     const subMap = new Map(subs.map((s) => [s.parentId, s]));
@@ -104,6 +122,9 @@ export class TasksService {
       subtaskCount: Number(subMap.get(t.id)?.total ?? 0),
       subtaskDoneCount: Number(subMap.get(t.id)?.done ?? 0),
       trackedMinutes: tracked.get(t.id) ?? 0,
+      recurrence: t.recurrence ?? null,
+      recurrenceLabel: t.recurrence ? describeRecurrence(t.recurrence) : null,
+      nextOccurrence: t.nextOccurrenceId && nextDue.has(t.nextOccurrenceId) ? { id: t.nextOccurrenceId, dueDate: nextDue.get(t.nextOccurrenceId) ?? null } : null,
     }));
   }
 
@@ -129,6 +150,9 @@ export class TasksService {
       else if (q.due === 'week') qb.andWhere('t.dueDate >= :today AND t.dueDate <= :end', { today, end: addDays(today, 6) });
       else qb.andWhere('t.dueDate IS NULL');
     }
+    if (q.recurring === true) qb.andWhere('t.recurrence IS NOT NULL');
+    else if (q.recurring === false) qb.andWhere('t.recurrence IS NULL');
+    if (q.tag?.trim()) qb.andWhere(`LOWER(t.tags) LIKE :tag ESCAPE '\\'`, { tag: likePattern(JSON.stringify(q.tag.trim())) });
     whereContains(qb, ['t.title', 't.description'], q.q);
     qb.orderBy(TASK_STATUS_ORDER, 'ASC').addOrderBy('t.position', 'ASC').addOrderBy('t.createdAt', 'ASC');
     return this.present(user.id, await qb.getMany());
@@ -184,6 +208,7 @@ export class TasksService {
       if (dto.parentId) await this.checkParent(m, user.id, dto.parentId);
       const status = dto.status ?? 'todo';
       const now = new Date().toISOString();
+      const recurrence = this.ruleFor(dto.recurrence, dto.dueDate ?? null, dto.parentId ?? null);
       const task = m.create(Task, {
         userId: user.id,
         title: dto.title.trim(),
@@ -198,6 +223,8 @@ export class TasksService {
         tags: normalizeTags(dto.tags),
         position: await this.nextPosition(m, user.id, status, dto.parentId ?? null),
         completedAt: status === 'done' ? now : null,
+        recurrence,
+        nextOccurrenceId: null,
         createdAt: now,
         updatedAt: now,
       });
@@ -206,42 +233,176 @@ export class TasksService {
     });
   }
 
+  /** Validates and normalises a repeat rule (null/undefined → no rule). */
+  private ruleFor(input: RecurrenceDto | null | undefined, dueDate: string | null, parentId: string | null): Recurrence | null {
+    if (!input) return null;
+    if (parentId) throw new BadRequestException('Subtasks cannot repeat; set the repeat rule on the parent task');
+    const rule = normalizeRecurrence(input, dueDate);
+    if (rule.until && dueDate && rule.until < dueDate) throw new BadRequestException('recurrence.until must be on or after the due date');
+    return rule;
+  }
+
   async update(user: User, id: string, dto: UpdateTaskDto): Promise<TaskView> {
     return this.db.write(async (m) => {
       const task = await findOwned(m, Task, user.id, id, 'Task');
       await this.checkLinks(m, user.id, dto);
       if (dto.parentId !== undefined && dto.parentId !== task.parentId && dto.parentId) await this.checkParent(m, user.id, dto.parentId, task.id);
-      if (dto.title !== undefined) task.title = dto.title.trim();
-      if (dto.description !== undefined) task.description = cleanText(dto.description);
-      if (dto.priority !== undefined) task.priority = dto.priority;
-      if (dto.dueDate !== undefined) task.dueDate = dto.dueDate;
-      if (dto.estimateMinutes !== undefined) task.estimateMinutes = dto.estimateMinutes;
-      if (dto.projectId !== undefined) task.projectId = dto.projectId;
-      if (dto.prospectId !== undefined) task.prospectId = dto.prospectId;
-      if (dto.tags !== undefined) task.tags = normalizeTags(dto.tags);
-      const parentChanged = dto.parentId !== undefined && dto.parentId !== task.parentId;
-      if (parentChanged) task.parentId = dto.parentId ?? null;
-      const statusChanged = dto.status !== undefined && dto.status !== task.status;
-      if (statusChanged) {
-        task.status = dto.status!;
-        task.completedAt = task.status === 'done' ? new Date().toISOString() : null;
-      }
-      if (statusChanged || parentChanged) task.position = await this.nextPosition(m, user.id, task.status, task.parentId);
-      task.updatedAt = new Date().toISOString();
-      await m.save(task);
+      await this.applyPatch(m, user, task, dto);
       return this.presentOne(user.id, task, m);
     });
+  }
+
+  /** Applies a validated patch to a loaded task (inside the caller's transaction) and saves it. */
+  private async applyPatch(m: EntityManager, user: User, task: Task, dto: UpdateTaskDto & { addTags?: string[] }): Promise<{ spawned: Task | null }> {
+    if (dto.title !== undefined) task.title = dto.title.trim();
+    if (dto.description !== undefined) task.description = cleanText(dto.description);
+    if (dto.priority !== undefined) task.priority = dto.priority;
+    if (dto.dueDate !== undefined) task.dueDate = dto.dueDate;
+    if (dto.estimateMinutes !== undefined) task.estimateMinutes = dto.estimateMinutes;
+    if (dto.projectId !== undefined) task.projectId = dto.projectId;
+    if (dto.prospectId !== undefined) task.prospectId = dto.prospectId;
+    if (dto.tags !== undefined) task.tags = normalizeTags(dto.tags);
+    if (dto.addTags?.length) task.tags = normalizeTags([...(task.tags ?? []), ...dto.addTags]);
+    const parentChanged = dto.parentId !== undefined && dto.parentId !== task.parentId;
+    if (parentChanged) task.parentId = dto.parentId ?? null;
+    if (dto.recurrence !== undefined) task.recurrence = this.ruleFor(dto.recurrence, task.dueDate, task.parentId);
+    else if (task.recurrence && task.parentId) throw new BadRequestException('A repeating task cannot become a subtask; stop the repeat first');
+    else if (task.recurrence?.until && task.dueDate && task.recurrence.until < task.dueDate) throw new BadRequestException('The due date is after the repeat rule’s end date');
+    const previous = task.status;
+    const statusChanged = dto.status !== undefined && dto.status !== task.status;
+    if (statusChanged) {
+      task.status = dto.status!;
+      task.completedAt = task.status === 'done' ? new Date().toISOString() : null;
+    }
+    if (statusChanged || parentChanged) task.position = await this.nextPosition(m, user.id, task.status, task.parentId);
+    task.updatedAt = new Date().toISOString();
+    const spawned = statusChanged ? await this.onStatusChange(m, user, task, previous) : null;
+    await m.save(task);
+    return { spawned };
+  }
+
+  /**
+   * Recurring tasks: completing one creates the next occurrence (once); reopening it removes that
+   * occurrence again if it was never touched (so "Undo" after completing leaves no stray copy).
+   */
+  private async onStatusChange(m: EntityManager, user: User, task: Task, previous: TaskStatus): Promise<Task | null> {
+    if (task.status === 'done' && previous !== 'done') return this.spawnNext(m, user, task);
+    if (previous === 'done' && task.status !== 'done' && task.nextOccurrenceId) {
+      const next = await m.findOne(Task, { where: { userId: user.id, id: task.nextOccurrenceId } });
+      if (next && next.status === 'todo' && next.updatedAt === next.createdAt) {
+        const tracked = await m.count(TimeEntry, { where: { userId: user.id, taskId: next.id } });
+        const subs = await m.find(Task, { where: { userId: user.id, parentId: next.id } });
+        if (!tracked && subs.every((s) => s.status === 'todo' && s.updatedAt === s.createdAt)) {
+          const ids = [next.id, ...subs.map((x) => x.id)];
+          if (subs.length) await m.delete(Task, { userId: user.id, id: In(subs.map((x) => x.id)) });
+          await m.delete(Task, { userId: user.id, id: next.id });
+          await addTombstones(m, user.id, 'task', ids);
+          task.nextOccurrenceId = null;
+        }
+      } else if (!next) task.nextOccurrenceId = null;
+    }
+    return null;
+  }
+
+  private async spawnNext(m: EntityManager, user: User, task: Task): Promise<Task | null> {
+    if (!task.recurrence || task.parentId || task.nextOccurrenceId) return null;
+    const { today } = localClock(user.timezone);
+    const dueDate = nextOccurrence(task.recurrence, task.dueDate, today);
+    if (!dueDate) return null;
+    const now = new Date().toISOString();
+    const next = m.create(Task, {
+      userId: user.id,
+      title: task.title,
+      description: task.description,
+      status: 'todo',
+      priority: task.priority,
+      dueDate,
+      estimateMinutes: task.estimateMinutes,
+      projectId: task.projectId,
+      prospectId: task.prospectId,
+      parentId: null,
+      tags: [...(task.tags ?? [])],
+      position: await this.nextPosition(m, user.id, 'todo', null),
+      completedAt: null,
+      recurrence: task.recurrence,
+      nextOccurrenceId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await m.save(next);
+    // Carry the checklist over, unticked.
+    const subs = await m.find(Task, { where: { userId: user.id, parentId: task.id }, order: { position: 'ASC', createdAt: 'ASC' } });
+    let pos = 0;
+    for (const sub of subs) {
+      await m.save(
+        m.create(Task, {
+          userId: user.id,
+          title: sub.title,
+          description: sub.description,
+          status: 'todo',
+          priority: sub.priority,
+          dueDate: null,
+          estimateMinutes: sub.estimateMinutes,
+          projectId: next.projectId,
+          prospectId: next.prospectId,
+          parentId: next.id,
+          tags: [...(sub.tags ?? [])],
+          position: pos++,
+          completedAt: null,
+          recurrence: null,
+          nextOccurrenceId: null,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    }
+    task.nextOccurrenceId = next.id;
+    return next;
+  }
+
+  /** One transaction for many tasks: the same patch for all, or delete them all. */
+  async bulk(user: User, dto: BulkTasksDto): Promise<BulkTasksResult> {
+    const ids = [...new Set(dto.ids)];
+    if (dto.action === 'delete') {
+      const deleted = await this.db.write(async (m) => {
+        await assertAllOwned(m, Task, user.id, ids, 'Task');
+        return this.deleteMany(m, user.id, ids);
+      });
+      return { ok: true, updated: 0, deleted, spawned: 0, tasks: [] };
+    }
+    const patch = dto.patch ?? {};
+    if (!Object.values(patch).some((v) => v !== undefined)) throw new BadRequestException('patch must change at least one field');
+    return this.db.write(async (m) => {
+      const rows = await assertAllOwned(m, Task, user.id, ids, 'Task');
+      await this.checkLinks(m, user.id, patch);
+      let spawned = 0;
+      const order = new Map(ids.map((id, i) => [id, i]));
+      rows.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      for (const task of rows) {
+        const res = await this.applyPatch(m, user, task, patch);
+        if (res.spawned) spawned += 1;
+      }
+      return { ok: true as const, updated: rows.length, deleted: 0, spawned, tasks: await this.present(user.id, rows, m) };
+    });
+  }
+
+  /** Deletes tasks with their subtasks, unlinks their time and clears dangling occurrence links. Returns the count removed. */
+  private async deleteMany(m: EntityManager, userId: string, ids: string[]): Promise<number> {
+    const subs = await m.find(Task, { select: { id: true }, where: { userId, parentId: In(ids) } });
+    const all = [...new Set([...ids, ...subs.map((s) => s.id)])];
+    await m.update(TimeEntry, { userId, taskId: In(all) }, { taskId: null });
+    await m.update(Task, { userId, nextOccurrenceId: In(all) }, { nextOccurrenceId: null });
+    const childIds = all.filter((id) => !ids.includes(id));
+    if (childIds.length) await m.delete(Task, { userId, id: In(childIds) });
+    await m.delete(Task, { userId, id: In(ids) });
+    await addTombstones(m, userId, 'task', all);
+    return all.length;
   }
 
   async remove(user: User, id: string): Promise<OkResponse> {
     await this.db.write(async (m) => {
       const task = await findOwned(m, Task, user.id, id, 'Task');
-      const subs = await m.find(Task, { select: { id: true }, where: { userId: user.id, parentId: task.id } });
-      const ids = [task.id, ...subs.map((s) => s.id)];
-      await m.update(TimeEntry, { userId: user.id, taskId: In(ids) }, { taskId: null });
-      if (subs.length) await m.delete(Task, { userId: user.id, id: In(subs.map((s) => s.id)) });
-      await m.delete(Task, { userId: user.id, id: task.id });
-      await addTombstones(m, user.id, 'task', ids);
+      await this.deleteMany(m, user.id, [task.id]);
     });
     return { ok: true };
   }
@@ -260,7 +421,12 @@ export class TasksService {
           patch.status = item.status;
           patch.completedAt = item.status === 'done' ? now : null;
         }
+        const previous = task.status;
         Object.assign(task, patch);
+        if (statusChanged) {
+          await this.onStatusChange(m, user, task, previous);
+          patch.nextOccurrenceId = task.nextOccurrenceId;
+        }
         await m.update(Task, { id: task.id, userId: user.id }, patch);
       }
     });

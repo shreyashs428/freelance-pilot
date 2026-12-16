@@ -1,4 +1,4 @@
-import { Clock, FolderKanban, ListTree, UserRound } from 'lucide-react'
+import { Clock, FolderKanban, ListTree, Repeat, UserRound } from 'lucide-react'
 import { CheckCircle, Tag } from '@/components/ui'
 import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,13 @@ export function TaskCard({ task, overlay }: { task: Task; overlay?: boolean }) {
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-7">
         <PriorityBadge priority={task.priority} compact={task.priority === 'low' || task.priority === 'medium'} />
         <DueLabel date={task.dueDate} done={done} />
+        {task.recurrenceLabel && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-accent" title={task.recurrenceLabel}>
+            <Repeat className="size-3" aria-hidden="true" />
+            <span className="sr-only">Repeats: </span>
+            <span className="max-w-24 truncate">{task.recurrenceLabel}</span>
+          </span>
+        )}
         {task.subtaskCount > 0 && (
           <span className="inline-flex items-center gap-1 text-[11px] font-medium tabular text-fg-subtle">
             <ListTree className="size-3" />

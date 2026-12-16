@@ -10,18 +10,21 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RagSyncInterceptor } from './common/interceptors/rag-sync.interceptor';
 import { AppConfig } from './config/app-config';
 import { AppConfigModule } from './config/config.module';
+import { CalendarModule } from './calendar/calendar.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { FollowUpsModule } from './follow-ups/follow-ups.module';
 import { HealthModule } from './health/health.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ProspectsModule } from './prospects/prospects.module';
 import { SearchModule } from './search/search.module';
 import { TasksModule } from './tasks/tasks.module';
 import { TimeEntriesModule } from './time-entries/time-entries.module';
 import { UsersModule } from './users/users.module';
+import { ViewsModule } from './views/views.module';
 
 @Module({
   imports: [
@@ -49,6 +52,9 @@ import { UsersModule } from './users/users.module';
     TimeEntriesModule,
     InvoicesModule,
     DashboardModule,
+    CalendarModule,
+    NotificationsModule,
+    ViewsModule,
     SearchModule,
     KnowledgeModule,
     AiModule,

@@ -21,6 +21,9 @@ export const qk = {
   search: (q: string) => ['search', q] as const,
   knowledge: (f: KnowledgeFilters = {}) => ['knowledge', f] as const,
   knowledgeDoc: (id: ID) => ['knowledge-doc', id] as const,
+  calendar: (from: string, to: string) => ['calendar', from, to] as const,
+  notifications: ['notifications'] as const,
+  views: (scope: string) => ['views', scope] as const,
   aiStatus: ['ai', 'status'] as const,
   conversations: ['ai', 'conversations'] as const,
   conversation: (id: ID) => ['ai', 'conversation', id] as const,
@@ -47,15 +50,19 @@ export type Scope =
   | 'invoices'
   | 'invoice'
   | 'unbilled'
+  | 'calendar'
+  | 'notifications'
+  | 'views'
 
 export const SCOPES = {
-  tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search'],
-  prospects: ['prospects', 'prospect', 'dashboard', 'search', 'invoices', 'invoice'],
+  tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search', 'calendar', 'notifications'],
+  prospects: ['prospects', 'prospect', 'dashboard', 'search', 'invoices', 'invoice', 'calendar', 'notifications'],
   activities: ['prospect', 'prospects', 'dashboard'],
-  followUps: ['follow-ups', 'prospect', 'prospects', 'dashboard'],
-  projects: ['projects', 'project', 'dashboard', 'prospect', 'search', 'invoices', 'invoice', 'unbilled'],
-  time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project', 'unbilled', 'invoices'],
-  invoices: ['invoices', 'invoice', 'unbilled', 'time-entries', 'dashboard'],
+  followUps: ['follow-ups', 'prospect', 'prospects', 'dashboard', 'calendar', 'notifications'],
+  projects: ['projects', 'project', 'dashboard', 'prospect', 'search', 'invoices', 'invoice', 'unbilled', 'calendar', 'notifications'],
+  time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project', 'unbilled', 'invoices', 'notifications'],
+  invoices: ['invoices', 'invoice', 'unbilled', 'time-entries', 'dashboard', 'calendar', 'notifications'],
+  calendar: ['calendar', 'tasks', 'task', 'follow-ups', 'prospect', 'invoices', 'invoice', 'projects', 'project', 'dashboard', 'notifications'],
   knowledge: ['knowledge', 'knowledge-doc', 'ai'],
   memories: ['ai'],
 } satisfies Record<string, Scope[] | string[]>

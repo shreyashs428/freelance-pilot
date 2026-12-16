@@ -244,7 +244,7 @@ function EntryRow({ e }: { e: TimeEntry }) {
         aria-label="Delete entry"
         title={billed ? 'Billed entries can’t be deleted' : undefined}
         className="text-fg-subtle hover:text-rose-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-        onClick={() => del.mutate(e.id)}
+        onClick={() => del(e)}
         disabled={!e.endedAt || billed}
       >
         <Trash2 />

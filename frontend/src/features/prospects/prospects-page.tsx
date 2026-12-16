@@ -2,6 +2,7 @@ import { Columns3, Plus, Search, Table2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Page, PageHeader } from '@/components/page'
+import { SavedViewsBar } from '@/features/views/saved-views-bar'
 import { Button, Input, Select, Tabs } from '@/components/ui'
 import { useDebounce } from '@/hooks/use-debounce'
 import { SOURCE_LABELS } from '@/lib/constants'
@@ -75,6 +76,7 @@ export default function ProspectsPage() {
           </>
         }
       />
+      <SavedViewsBar scope="prospects" className="mb-3" />
       <div className="mb-4 flex flex-wrap items-center gap-2" role="search" aria-label="Filter prospects">
         <Input inputSize="sm" leftIcon={<Search />} value={qRaw} onChange={(e) => set('q', e.target.value)} placeholder="Search name, company, email…" aria-label="Search prospects" className="w-full sm:w-72" />
         <Select

@@ -15,6 +15,7 @@ import {
   Square,
   SquareCheck,
   Sun,
+  Target,
   UserPlus,
   UserRound,
   Keyboard,
@@ -24,6 +25,7 @@ import { useNavigate } from 'react-router-dom'
 import { Dialog, Kbd, Spinner } from '@/components/ui'
 import { useAiEnabled } from '@/features/ai/hooks'
 import { useChatStore } from '@/features/copilot/chat-store'
+import { useFocusStore } from '@/features/focus/focus-store'
 import { useRunningTimer, useStartTimer, useStopTimer } from '@/features/time/hooks'
 import { useDebounce } from '@/hooks/use-debounce'
 import { api } from '@/lib/api'
@@ -190,6 +192,9 @@ export function CommandPalette() {
                 Start timer
               </Item>
             )}
+            <Item value="focus mode pomodoro deep work concentrate" icon={<Target />} hint="F" onSelect={() => run(() => useFocusStore.getState().start({ taskId: null, title: 'Deep work' }))}>
+              Start a focus session
+            </Item>
             <Item value="toggle theme dark light mode" icon={resolveTheme(theme) === 'dark' ? <Sun /> : <Moon />} hint="T" onSelect={() => run(toggleTheme)}>
               Switch to {resolveTheme(theme) === 'dark' ? 'light' : 'dark'} mode
             </Item>

@@ -13,6 +13,7 @@ import { routes } from './routes'
 const ROUTES: [string, RegExp][] = [
   ['/', /good (morning|afternoon|evening)|working late/i],
   ['/tasks', /^tasks$/i],
+  ['/calendar', /^calendar$/i],
   ['/prospects', /^prospects$/i],
   ['/prospects/p1', /maya chen/i],
   ['/follow-ups', /follow-ups/i],

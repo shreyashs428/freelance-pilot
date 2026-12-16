@@ -43,5 +43,11 @@
   {"id": "multi-onboarding", "message": "Add Priya from Lumen Labs as a lead, log that we had an intro call today, create a project for her, and remind me to send a proposal on Friday", "tools": ["create_prospect", "log_activity", "create_project", "schedule_follow_up", "update_plan"], "plan": true},
   {"id": "multi-list", "message": "Please do these:\n1. stop my timer\n2. log the time on the Globex project\n3. mark the homepage task done", "tools": ["stop_timer", "log_time", "complete_task", "update_plan"], "plan": true},
   {"id": "continue", "message": "continue", "tools": ["create_invoice", "delete_task"], "plan": false},
-  {"id": "small-talk", "message": "thanks!", "tools": [], "plan": false}
+  {"id": "small-talk", "message": "thanks!", "tools": [], "plan": false},
+  {"id": "agenda-week", "message": "What's on my calendar this week?", "tools": ["get_agenda"], "plan": false},
+  {"id": "agenda-friday", "message": "What do I have due on Friday?", "tools": ["get_agenda"], "plan": false},
+  {"id": "alerts", "message": "Any alerts I should look at?", "tools": ["get_notifications"], "plan": false},
+  {"id": "move-follow-up", "message": "Push the follow-up with Marco to next Thursday", "tools": ["reschedule_item", "list_follow_ups"], "plan": false},
+  {"id": "recurring-task", "message": "Create a recurring task to send invoices every month on the 1st", "tools": ["create_task"], "plan": false},
+  {"id": "stop-repeating", "message": "Stop repeating the weekly review task", "tools": ["update_task", "list_tasks"], "plan": false}
 ]

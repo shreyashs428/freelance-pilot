@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
+import { deferDelete, UNDO_WINDOW_MS, useHiddenIds, withoutHidden } from '@/lib/undo'
 import { toast } from 'sonner'
 import { api, type ReorderProspectItem } from '@/lib/api'
 import { STAGE_META } from '@/lib/constants'
@@ -126,7 +128,9 @@ export function useAddActivity(prospectId: ID) {
 }
 
 export function useFollowUps(params: { status?: FollowUpStatusFilter; prospectId?: ID } = {}) {
-  return useQuery({ queryKey: qk.followUps(params), queryFn: () => api.followUps.list(params) })
+  const hidden = useHiddenIds('follow_up')
+  const select = useCallback((rows: FollowUp[]) => withoutHidden(rows, hidden), [hidden])
+  return useQuery({ queryKey: qk.followUps(params), queryFn: () => api.followUps.list(params), select })
 }
 
 export function useCreateFollowUp() {
@@ -166,14 +170,20 @@ export function useUpdateFollowUp() {
   })
 }
 
+/** Undoable delete (see lib/undo.ts): hidden at once, removed when the Undo toast expires. */
 export function useDeleteFollowUp() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: ID) => api.followUps.remove(id),
-    onSuccess: () => {
-      invalidateScopes(qc, SCOPES.followUps)
-      toast.success('Follow-up removed')
+  return useCallback(
+    (f: Pick<FollowUp, 'id' | 'title'>) => {
+      const handle = deferDelete({
+        kind: 'follow_up',
+        ids: [f.id],
+        commit: ([id], o) => api.followUps.remove(id, o),
+        onCommitted: () => invalidateScopes(qc, SCOPES.followUps),
+        onFailed: (e) => toastError(e, 'Couldn’t remove the follow-up'),
+      })
+      toast('Follow-up removed', { description: f.title, duration: UNDO_WINDOW_MS, action: { label: 'Undo', onClick: () => handle.undo() } })
     },
-    onError: (e) => toastError(e),
-  })
+    [qc],
+  )
 }

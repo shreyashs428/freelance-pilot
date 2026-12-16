@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { STAGE_PROBABILITY, type ActivityType, type FollowUpChannel, type KnowledgeKind, type ProjectStatus, type ProspectSource, type ProspectStage, type TaskPriority, type TaskStatus } from '../../common/enums';
-import { addDays, addMonths, localClock, minutesBetween, startOfLocalDay } from '../../common/utils/time';
+import { addDays, addMonths, isoWeekday, localClock, minutesBetween, startOfLocalDay } from '../../common/utils/time';
 import { wordCount } from '../../common/utils/text';
 import type { AgentMemory, MemoryCategory, MemorySource } from '../../ai/agent-memory.entity';
 import { normalizeMemory } from '../../ai/memory-text';
@@ -11,7 +11,10 @@ import { computeTotals, groupTimeIntoLines, lineAmount, nextInvoiceNumber } from
 import type { KnowledgeDoc } from '../../knowledge/knowledge-doc.entity';
 import type { Project } from '../../projects/project.entity';
 import type { Prospect } from '../../prospects/prospect.entity';
+import { normalizeRecurrence, type RecurrenceInput } from '../../tasks/recurrence';
 import type { Task } from '../../tasks/task.entity';
+import type { SavedView } from '../../views/saved-view.entity';
+import type { ViewScope } from '../../views/views.dto';
 import type { TimeEntry } from '../../time-entries/time-entry.entity';
 import * as DOCS from './demo-docs';
 
@@ -27,6 +30,7 @@ export interface DemoData {
   invoices: Partial<Invoice>[];
   invoiceItems: Partial<InvoiceItem>[];
   memories: Partial<AgentMemory>[];
+  views: Partial<SavedView>[];
 }
 
 /** Billing profile of the demo user (printed on invoices). */
@@ -158,7 +162,8 @@ interface TaskSpec {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
-  due: number | null;
+  /** Days from today, or a named anchor for recurring tasks. */
+  due: number | null | 'nextFriday' | 'monthStart';
   project?: string;
   prospect?: string;
   estimate?: number;
@@ -166,6 +171,7 @@ interface TaskSpec {
   description?: string;
   completedDaysAgo?: number;
   subtasks?: [title: string, status: TaskStatus, estimate?: number][];
+  recurrence?: RecurrenceInput;
 }
 
 const TASKS: TaskSpec[] = [
@@ -203,6 +209,9 @@ const TASKS: TaskSpec[] = [
   { key: 'admin-rates', title: 'Update rate card for 2027 (+6%)', status: 'in_progress', priority: 'medium', due: 5, estimate: 60, tags: ['business'] },
   { key: 'admin-backup', title: 'Back up client repositories to cold storage', status: 'todo', priority: 'low', due: -3, estimate: 45, tags: ['admin'] },
   { key: 'learn-snowflake', title: 'Learn Snowflake basics for the Acme project', status: 'todo', priority: 'low', due: null, estimate: 240, tags: ['learning'] },
+  { key: 'rec-weekly-review', title: 'Weekly review: plan next week', status: 'todo', priority: 'medium', due: 'nextFriday', estimate: 30, tags: ['routine'], recurrence: { freq: 'weekly', weekdays: [5] }, subtasks: [['Clear inbox and follow-ups', 'todo', 10], ['Update project boards', 'todo', 10], ['Block focus time for next week', 'todo', 10]] },
+  { key: 'rec-timesheet', title: 'Log yesterday’s time', status: 'todo', priority: 'low', due: 0, estimate: 10, tags: ['routine'], recurrence: { freq: 'weekly', weekdays: [1, 2, 3, 4, 5] } },
+  { key: 'rec-invoices', title: 'Send monthly invoices', status: 'todo', priority: 'high', due: 'monthStart', estimate: 60, tags: ['admin', 'routine'], recurrence: { freq: 'monthly', monthDay: 1 } },
   { key: 'admin-books', title: 'Bookkeeping: categorise expenses', status: 'done', priority: 'medium', due: -1, estimate: 60, completedDaysAgo: 1, tags: ['admin', 'finance'] },
 ];
 
@@ -383,8 +392,12 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
   const tasks: Partial<Task>[] = [];
   const subtasks: Partial<Task>[] = [];
   const pos = new Map<string, number>();
+  // Named anchors for recurring demo tasks: the coming Friday (today if Friday) and the next 1st of the month.
+  const anchors = { nextFriday: (5 - isoWeekday(clock.today) + 7) % 7, monthStart: 0 };
+  anchors.monthStart = Number(clock.today.slice(8, 10)) === 1 ? 0 : (Date.parse(`${addMonths(clock.month, 1)}-01T00:00:00Z`) - Date.parse(`${clock.today}T00:00:00Z`)) / 86_400_000;
   TASKS.forEach((s, i) => {
-    const createdAt = daysAgoIso(Math.max(1, Math.min(30, (s.due === null ? 10 : Math.abs(s.due) + 6) + (i % 4))));
+    const dueOffset = typeof s.due === 'string' ? anchors[s.due] : s.due;
+    const createdAt = daysAgoIso(Math.max(1, Math.min(30, (dueOffset === null ? 10 : Math.abs(dueOffset) + 6) + (i % 4))));
     const completedAt = s.status === 'done' ? past(s.completedDaysAgo ?? 1, 16) : null;
     const p = pos.get(s.status) ?? 0;
     pos.set(s.status, p + 1);
@@ -396,11 +409,13 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
       description: s.description ?? null,
       status: s.status,
       priority: s.priority,
-      dueDate: date(s.due),
+      dueDate: date(dueOffset),
       estimateMinutes: s.estimate ?? null,
       projectId: s.project ? id('project', s.project) : null,
       prospectId: s.prospect ? id('prospect', s.prospect) : null,
       parentId: null,
+      recurrence: s.recurrence ? normalizeRecurrence(s.recurrence, date(dueOffset)) : null,
+      nextOccurrenceId: null,
       tags: s.tags ?? [],
       position: p,
       completedAt,
@@ -550,7 +565,16 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
     };
   });
 
-  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs, invoices, invoiceItems, memories };
+  // Saved views, as if the user had pinned their favourite filters.
+  const viewSpecs: { name: string; scope: ViewScope; filters: Record<string, string> }[] = [
+    { name: 'Urgent this week', scope: 'tasks', filters: { priority: 'urgent', due: 'week' } },
+    { name: 'Sales follow-through', scope: 'tasks', filters: { tag: 'sales', view: 'list' } },
+    { name: 'Routines', scope: 'tasks', filters: { recurring: 'true', view: 'list' } },
+    { name: 'Upwork leads', scope: 'prospects', filters: { source: 'upwork' } },
+  ];
+  const views: Partial<SavedView>[] = viewSpecs.map((v, i) => ({ id: randomUUID(), userId, ...v, position: i, createdAt: daysAgoIso(20 - i), updatedAt: daysAgoIso(20 - i) }));
+
+  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs, invoices, invoiceItems, memories, views };
 }
 
 const DEMO_MEMORIES: { content: string; category: MemoryCategory; source: MemorySource; pinned?: boolean }[] = [

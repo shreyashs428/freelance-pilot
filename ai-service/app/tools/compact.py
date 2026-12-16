@@ -38,6 +38,11 @@ def task(t: dict[str, Any]) -> dict[str, Any]:
     }
     if t.get("subtaskCount"):
         out["subtasks"] = f"{t.get('subtaskDoneCount', 0)}/{t['subtaskCount']} done"
+    if t.get("recurrenceLabel"):
+        out["repeats"] = t["recurrenceLabel"]
+    nxt = t.get("nextOccurrence")
+    if isinstance(nxt, dict) and nxt.get("id"):
+        out["nextOccurrence"] = {"id": nxt.get("id"), "dueDate": nxt.get("dueDate")}
     return _prune(out)
 
 
@@ -194,6 +199,38 @@ def receivables(summary: dict[str, Any], open_invoices: list[dict[str, Any]]) ->
         "byClient": clients,
         "openInvoices": [invoice(v) for v in ordered[:LIST_CAP]],
     })
+
+
+def calendar_item(i: dict[str, Any]) -> dict[str, Any]:
+    return _prune(
+        {
+            "type": i.get("type"),
+            "id": i.get("entityId"),
+            "title": i.get("title"),
+            "time": i.get("time"),
+            "with": i.get("subtitle"),
+            "priority": i.get("priority"),
+            "amount": i.get("amount") or None,
+            "repeats": i.get("recurrence"),
+            "overdue": i.get("overdue") or None,
+            "done": i.get("done") or None,
+        }
+    )
+
+
+def notification(n: dict[str, Any]) -> dict[str, Any]:
+    entity = n.get("entity") or {}
+    return _prune(
+        {
+            "kind": n.get("kind"),
+            "severity": n.get("severity"),
+            "title": n.get("title"),
+            "detail": n.get("body"),
+            "entityType": entity.get("type"),
+            "entityId": entity.get("id"),
+            "read": n.get("read") or None,
+        }
+    )
 
 
 def capped(items: Iterable[dict[str, Any]], fn: Callable[[dict[str, Any]], dict[str, Any]], limit: int = LIST_CAP) -> dict[str, Any]:

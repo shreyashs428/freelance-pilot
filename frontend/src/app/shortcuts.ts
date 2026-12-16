@@ -15,6 +15,7 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
     items: [
       { keys: ['G', 'D'], label: 'Go to dashboard' },
       { keys: ['G', 'T'], label: 'Go to tasks' },
+      { keys: ['G', 'A'], label: 'Go to calendar' },
       { keys: ['G', 'P'], label: 'Go to prospects' },
       { keys: ['G', 'F'], label: 'Go to follow-ups' },
       { keys: ['G', 'J'], label: 'Go to projects' },
@@ -31,6 +32,7 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
       { keys: ['N'], label: 'New task' },
       { keys: ['⇧', 'N'], label: 'New prospect' },
       { keys: ['S'], label: 'Start / stop timer' },
+      { keys: ['F'], label: 'Focus mode (on the open task)' },
       { keys: ['T'], label: 'Toggle theme' },
       { keys: ['/'], label: 'Search' },
     ],

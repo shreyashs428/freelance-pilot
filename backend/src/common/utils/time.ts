@@ -111,6 +111,22 @@ export function startOfLocalDay(dateStr: string, tz: string): Date {
   return new Date(result);
 }
 
+/** UTC instant of a local wall-clock time (`minutesOfDay` after midnight) on `dateStr` in `tz` (DST-safe). */
+export function zonedTimeToUtc(dateStr: string, minutesOfDay: number, tz: string): Date {
+  const [y, mo, d] = parseDate(dateStr);
+  const guess = Date.UTC(y, mo - 1, d, 0, minutesOfDay);
+  let result = guess - tzOffsetMs(new Date(guess), tz);
+  const corrected = guess - tzOffsetMs(new Date(result), tz);
+  if (corrected !== result) result = corrected;
+  return new Date(result);
+}
+
+/** Local wall-clock minutes after midnight of an instant in `tz`. */
+export function localMinutesOfDay(value: Date | string | number, tz: string): number {
+  const w = wallClock(new Date(value), tz);
+  return w.hour * 60 + w.minute;
+}
+
 export function addDays(dateStr: string, days: number): string {
   const [y, mo, d] = parseDate(dateStr);
   const dt = new Date(Date.UTC(y, mo - 1, d + days));

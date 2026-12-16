@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RagSync } from '../common/decorators/rag-sync.decorator';
 import type { User } from '../users/user.entity';
-import { CreateTaskDto, ReorderTasksDto, TaskQueryDto, UpdateTaskDto } from './tasks.dto';
+import { BulkTasksDto, CreateTaskDto, ReorderTasksDto, TaskQueryDto, UpdateTaskDto } from './tasks.dto';
 import { TasksService } from './tasks.service';
 
 @ApiTags('tasks')
@@ -27,6 +27,13 @@ export class TasksController {
   @HttpCode(200)
   reorder(@CurrentUser() user: User, @Body() dto: ReorderTasksDto) {
     return this.tasks.reorder(user, dto);
+  }
+
+  /** Same change for many tasks, or delete them, in one transaction. */
+  @Post('bulk')
+  @HttpCode(200)
+  bulk(@CurrentUser() user: User, @Body() dto: BulkTasksDto) {
+    return this.tasks.bulk(user, dto);
   }
 
   @Get(':id')

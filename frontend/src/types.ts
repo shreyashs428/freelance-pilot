@@ -84,7 +84,29 @@ export interface Task {
   subtaskCount: number
   subtaskDoneCount: number
   trackedMinutes: number
+  /** Round 3: repeat rule; completing the task creates the next occurrence. */
+  recurrence: TaskRecurrence | null
+  /** e.g. "Every 2 weeks on Mon, Thu". */
+  recurrenceLabel: string | null
+  /** The occurrence created when this one was completed. */
+  nextOccurrence: { id: ID; dueDate: ISODate | null } | null
 }
+
+export const RECURRENCE_FREQS = ['daily', 'weekly', 'monthly'] as const
+export type RecurrenceFreq = (typeof RECURRENCE_FREQS)[number]
+
+export interface TaskRecurrence {
+  freq: RecurrenceFreq
+  /** Every N days/weeks/months (1-365). */
+  interval: number
+  /** Weekly only: ISO weekdays 1 (Mon) … 7 (Sun); empty = the due date's weekday. */
+  weekdays: number[]
+  /** Monthly only: day of month 1-31. */
+  monthDay: number | null
+  until: ISODate | null
+}
+
+export type RecurrenceInput = Pick<TaskRecurrence, 'freq'> & Partial<Omit<TaskRecurrence, 'freq'>>
 
 export interface TaskDetail extends Task {
   subtasks: Task[]
@@ -559,6 +581,7 @@ export interface TaskInput {
   prospectId?: ID | null
   parentId?: ID | null
   tags?: string[]
+  recurrence?: RecurrenceInput | null
 }
 
 export interface TaskFilters {
@@ -570,6 +593,26 @@ export interface TaskFilters {
   q?: string
   due?: 'today' | 'overdue' | 'week' | 'none'
   includeDone?: boolean
+  tag?: string
+  recurring?: boolean
+}
+
+export interface BulkTaskPatch {
+  status?: TaskStatus
+  priority?: TaskPriority
+  dueDate?: ISODate | null
+  projectId?: ID | null
+  prospectId?: ID | null
+  tags?: string[]
+  addTags?: string[]
+}
+
+export interface BulkTasksResult {
+  ok: true
+  updated: number
+  deleted: number
+  spawned: number
+  tasks: Task[]
 }
 
 export interface ProspectInput {
@@ -730,6 +773,70 @@ export interface ChatRequest {
   message?: string
   action?: { id: string; approved: boolean }
   context?: ChatContext
+}
+
+// ── Daily productivity (Round 3) ─────────────────────────────────────────────
+export const CALENDAR_ITEM_TYPES = ['task', 'follow_up', 'invoice', 'project'] as const
+export type CalendarItemType = (typeof CALENDAR_ITEM_TYPES)[number]
+
+export interface CalendarItem {
+  /** `${type}:${entityId}` */
+  id: string
+  type: CalendarItemType
+  entityId: ID
+  title: string
+  date: ISODate
+  /** Local `HH:mm` for follow-ups. */
+  time: string | null
+  done: boolean
+  overdue: boolean
+  subtitle: string | null
+  priority: TaskPriority | null
+  color: string | null
+  amount: number | null
+  recurrence: string | null
+  movable: boolean
+  href: string
+}
+
+export interface CalendarView {
+  from: ISODate
+  to: ISODate
+  today: ISODate
+  items: CalendarItem[]
+}
+
+export type NotificationKind = 'task_overdue' | 'task_due' | 'follow_up_overdue' | 'follow_up_due' | 'invoice_overdue' | 'timer_running' | 'project_due'
+export type NotificationSeverity = 'danger' | 'warning' | 'info'
+
+export interface AppNotification {
+  id: string
+  kind: NotificationKind
+  severity: NotificationSeverity
+  title: string
+  body: string
+  at: Timestamp
+  href: string
+  entity: { type: 'task' | 'follow_up' | 'invoice' | 'time_entry' | 'project'; id: ID }
+  read: boolean
+}
+
+export interface NotificationFeed {
+  generatedAt: Timestamp
+  unread: number
+  items: AppNotification[]
+}
+
+export type ViewScope = 'tasks' | 'prospects'
+
+export interface SavedView {
+  id: ID
+  scope: ViewScope
+  name: string
+  filters: Record<string, string>
+  position: number
+  createdAt: Timestamp
+  updatedAt: Timestamp
 }
 
 // ── Agent SSE events ─────────────────────────────────────────────────────────

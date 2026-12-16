@@ -64,6 +64,14 @@ import type {
   UnbilledView,
   User,
   BillingProfile,
+  BulkTaskPatch,
+  BulkTasksResult,
+  CalendarItem,
+  CalendarItemType,
+  CalendarView,
+  NotificationFeed,
+  SavedView,
+  ViewScope,
 } from '@/types'
 
 export const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`
@@ -137,6 +145,8 @@ interface RequestOptions {
   auth?: boolean
   signal?: AbortSignal
   headers?: Record<string, string>
+  /** Let the request outlive the page (used to flush pending deletes on unload). */
+  keepalive?: boolean
 }
 
 async function toApiError(res: Response): Promise<ApiError> {
@@ -163,7 +173,7 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 /** Low-level fetch with auth header + error normalisation. Returns the raw Response when ok. */
 export async function rawRequest(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
-  const { body, query, auth = true, signal } = opts
+  const { body, query, auth = true, signal, keepalive } = opts
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers }
   const token = getToken()
   if (auth && token) headers.Authorization = `Bearer ${token}`
@@ -177,7 +187,7 @@ export async function rawRequest(method: string, path: string, opts: RequestOpti
   const doFetch = await getFetch()
   let res: Response
   try {
-    res = await doFetch(`${API_BASE}${path}${buildQuery(query)}`, { method, headers, body: payload, signal })
+    res = await doFetch(`${API_BASE}${path}${buildQuery(query)}`, { method, headers, body: payload, signal, ...(keepalive ? { keepalive } : {}) })
   } catch (err) {
     if (isAbortError(err)) throw err
     throw new ApiError(0, 'Can’t reach the server. Check your connection or that the backend is running.')
@@ -244,8 +254,30 @@ export const api = {
     get: (id: ID) => get<TaskDetail>(`/tasks/${enc(id)}`),
     create: (body: TaskInput) => post<Task>('/tasks', body),
     update: (id: ID, body: Partial<TaskInput>) => patch<Task>(`/tasks/${enc(id)}`, body),
-    remove: (id: ID) => del(`/tasks/${enc(id)}`),
+    remove: (id: ID, opts?: { keepalive?: boolean }) => del(`/tasks/${enc(id)}`, opts),
     reorder: (items: ReorderTaskItem[]) => post<OkResponse>('/tasks/reorder', { items }),
+    /** One transaction: the same patch for every task, or delete them all. */
+    bulk: (ids: ID[], action: 'update' | 'delete', patch?: BulkTaskPatch, opts?: { keepalive?: boolean }) =>
+      post<BulkTasksResult>('/tasks/bulk', { ids, action, ...(patch ? { patch } : {}) }, opts),
+  },
+
+  calendar: {
+    range: (from: string, to: string, types?: CalendarItemType[]) =>
+      get<CalendarView>('/calendar', { query: { from, to, types: types?.length ? types.join(',') : undefined } }),
+    reschedule: (body: { type: CalendarItemType; id: ID; date: string }) => post<CalendarItem>('/calendar/reschedule', body),
+  },
+
+  notifications: {
+    feed: () => get<NotificationFeed>('/notifications'),
+    read: (body: { ids?: string[]; all?: boolean }) => post<NotificationFeed>('/notifications/read', body),
+    unread: (ids: string[]) => post<NotificationFeed>('/notifications/unread', { ids }),
+  },
+
+  views: {
+    list: (scope?: ViewScope) => get<SavedView[]>('/views', { query: { scope } }),
+    create: (body: { scope: ViewScope; name: string; filters: Record<string, string> }) => post<SavedView>('/views', body),
+    update: (id: ID, body: { name?: string; filters?: Record<string, string>; position?: number }) => patch<SavedView>(`/views/${enc(id)}`, body),
+    remove: (id: ID) => del(`/views/${enc(id)}`),
   },
 
   prospects: {
@@ -264,7 +296,7 @@ export const api = {
       get<FollowUp[]>('/follow-ups', { query: params }),
     create: (body: FollowUpInput) => post<FollowUp>('/follow-ups', body),
     update: (id: ID, body: FollowUpPatch) => patch<FollowUp>(`/follow-ups/${enc(id)}`, body),
-    remove: (id: ID) => del(`/follow-ups/${enc(id)}`),
+    remove: (id: ID, opts?: { keepalive?: boolean }) => del(`/follow-ups/${enc(id)}`, opts),
   },
 
   projects: {
@@ -279,7 +311,7 @@ export const api = {
     list: (filters: TimeEntryFilters = {}) => get<TimeEntry[]>('/time-entries', { query: { ...filters } }),
     create: (body: TimeEntryInput) => post<TimeEntry>('/time-entries', body),
     update: (id: ID, body: Partial<TimeEntryInput>) => patch<TimeEntry>(`/time-entries/${enc(id)}`, body),
-    remove: (id: ID) => del(`/time-entries/${enc(id)}`),
+    remove: (id: ID, opts?: { keepalive?: boolean }) => del(`/time-entries/${enc(id)}`, opts),
     running: () => get<TimeEntry | null>('/time-entries/running'),
     start: (body: StartTimerInput = {}) => post<TimeEntry>('/time-entries/start', body),
     stop: () => post<TimeEntry | null>('/time-entries/stop'),

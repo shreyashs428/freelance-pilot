@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
+import { deferDelete, UNDO_WINDOW_MS, useHiddenIds, withoutHidden } from '@/lib/undo'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { formatDuration } from '@/lib/format'
@@ -12,7 +14,9 @@ export function useRunningTimer() {
 }
 
 export function useTimeEntries(filters: TimeEntryFilters = {}) {
-  return useQuery({ queryKey: qk.timeEntries(filters), queryFn: () => api.time.list(filters) })
+  const hidden = useHiddenIds('time_entry')
+  const select = useCallback((rows: TimeEntry[]) => withoutHidden(rows, hidden), [hidden])
+  return useQuery({ queryKey: qk.timeEntries(filters), queryFn: () => api.time.list(filters), select })
 }
 
 export function useStartTimer() {
@@ -94,14 +98,20 @@ export function useUpdateTimeEntry() {
   })
 }
 
+/** Undoable delete (see lib/undo.ts). */
 export function useDeleteTimeEntry() {
   const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: ID) => api.time.remove(id),
-    onSuccess: () => {
-      invalidateScopes(qc, SCOPES.time)
-      toast.success('Entry deleted')
+  return useCallback(
+    (e: Pick<TimeEntry, 'id' | 'minutes'>) => {
+      const handle = deferDelete({
+        kind: 'time_entry',
+        ids: [e.id],
+        commit: ([id], o) => api.time.remove(id, o),
+        onCommitted: () => invalidateScopes(qc, SCOPES.time),
+        onFailed: (err) => toastError(err, 'Couldn’t delete the entry'),
+      })
+      toast(`Deleted ${formatDuration(e.minutes)} entry`, { duration: UNDO_WINDOW_MS, action: { label: 'Undo', onClick: () => handle.undo() } })
     },
-    onError: (e) => toastError(e, 'Couldn’t delete the entry'),
-  })
+    [qc],
+  )
 }

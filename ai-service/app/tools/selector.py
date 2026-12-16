@@ -8,6 +8,7 @@ over the tool's name, description and curated trigger words, then:
 - always keeps a small **core** (workspace search, knowledge search, dashboard, plan, memory),
 - adds **dependencies** of picked write tools (you must look up an id before you can update it),
 - adds tools relevant to the **open record** (prospect page -> prospect tools),
+- widens the shortlist for **multi-step** requests (several actions in one message),
 - falls back to **all tools** when confidence is low (vague or very short messages, "continue").
 
 The set is fixed for the whole request, so the provider's prompt cache stays valid inside the
@@ -20,6 +21,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from ..planning import needs_plan
 from ..rag.text import content_stems, stem, tokenize
 from .base import Tool
 
@@ -42,12 +44,15 @@ TRIGGERS: dict[str, str] = {
     "get_invoice": "invoice details lines amount number inv",
     "get_unbilled_time": "unbilled not invoiced billable bill can i bill ready to invoice",
     "get_next_actions": "next what should i do focus priorities forgetting suggestions recommend best actions",
+    "get_agenda": "calendar agenda schedule this week next week month due on what do i have upcoming deadlines dates",
+    "get_notifications": "alerts notifications notified attention bell unread warnings reminders due anything urgent",
+    "reschedule_item": "reschedule move push postpone bump shift to another day date calendar follow-up deadline due date later",
     "list_memories": "remember memory memories know about me preferences what do you know",
     "remember": "remember note that always never prefer preference from now on keep in mind my rule",
     "forget_memory": "forget memory wrong remove memory no longer",
     "update_plan": "plan steps then and also first",
-    "create_task": "add create new task todo remind me to need to",
-    "update_task": "change rename reschedule move due date priority edit task status",
+    "create_task": "add create new task todo remind me to need to every daily weekly monthly recurring routine repeat",
+    "update_task": "change rename reschedule move due date priority edit task status repeat recurring stop repeating every",
     "complete_task": "done complete finished mark task tick off",
     "create_subtasks": "subtasks break down split steps checklist",
     "create_prospect": "new lead prospect add client contact met",
@@ -83,7 +88,9 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "delete_invoice": ("list_invoices",), "get_invoice": ("list_invoices",), "get_unbilled_time": ("create_invoice",), "get_receivables": ("list_invoices", "draft_email"),
     "draft_email": ("get_prospect", "list_prospects", "log_activity", "schedule_follow_up"), "start_timer": ("list_tasks", "list_projects"),
     "log_time": ("list_tasks", "list_projects"), "create_task": ("list_projects", "list_prospects"), "forget_memory": ("list_memories",),
-    "plan_day": ("list_tasks", "list_follow_ups"), "get_next_actions": ("draft_email",), "create_prospect": ("schedule_follow_up",),
+    "plan_day": ("list_tasks", "list_follow_ups", "get_agenda"),
+    "reschedule_item": ("get_agenda", "list_tasks", "list_follow_ups"), "get_agenda": ("reschedule_item",),
+    "get_notifications": ("get_next_actions",), "get_next_actions": ("draft_email",), "create_prospect": ("schedule_follow_up",),
 }
 
 CONTEXT_TOOLS: dict[str, tuple[str, ...]] = {
@@ -91,6 +98,9 @@ CONTEXT_TOOLS: dict[str, tuple[str, ...]] = {
     "project": ("list_tasks", "update_project", "get_unbilled_time", "create_invoice", "create_task"),
     "task": ("get_task", "update_task", "complete_task", "create_subtasks", "start_timer"),
 }
+
+#: Multi-step requests ("add the lead, log the call, then create a project") need more tools at once.
+MULTI_STEP_EXTRA = 4
 
 #: Below this best score the message is too vague to select from: offer everything.
 MIN_CONFIDENCE = 2.0
@@ -155,7 +165,8 @@ class ToolSelector:
         best = max(scores.values(), default=0.0)
         if best < self.min_confidence:
             return Selection(list(self.tools), "fallback", scores)
-        ranked = [n for n, s in sorted(scores.items(), key=lambda x: -x[1]) if s >= best * 0.25][: self.top_k]
+        top_k = self.top_k + (MULTI_STEP_EXTRA if needs_plan(message).needed else 0)
+        ranked = [n for n, s in sorted(scores.items(), key=lambda x: -x[1]) if s >= best * 0.25][:top_k]
         picked: list[str] = list(dict.fromkeys([*CORE, *ranked]))
         for name in list(picked):
             for dep in DEPENDENCIES.get(name, ()):

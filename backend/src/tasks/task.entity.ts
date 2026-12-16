@@ -3,9 +3,11 @@ import { OwnedTimestampedRow } from '../common/database/base.entity';
 import type { TaskPriority, TaskStatus } from '../common/enums';
 import { Project } from '../projects/project.entity';
 import { Prospect } from '../prospects/prospect.entity';
+import type { Recurrence } from './recurrence';
 
 @Entity('tasks')
 @Index(['userId', 'status', 'position'])
+@Index(['userId', 'dueDate'])
 export class Task extends OwnedTimestampedRow {
   @Column({ type: 'varchar', length: 300 })
   title: string;
@@ -57,4 +59,12 @@ export class Task extends OwnedTimestampedRow {
 
   @Column({ type: 'varchar', length: 30, nullable: true })
   completedAt: string | null;
+
+  /** Repeat rule (top-level tasks only); completing the task creates the next occurrence. */
+  @Column({ type: 'simple-json', nullable: true })
+  recurrence: Recurrence | null;
+
+  /** The occurrence created when this one was completed (prevents creating it twice). */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  nextOccurrenceId: string | null;
 }

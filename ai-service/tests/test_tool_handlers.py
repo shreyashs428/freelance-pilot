@@ -128,13 +128,20 @@ async def test_create_subtasks_inherits_parent_links(ctx, backend_mock) -> None:
     assert "Added 2 subtasks" in outcome.summary
 
 
-async def test_bulk_update_patches_every_task(ctx, backend_mock) -> None:
-    r1 = backend_mock.patch("/tasks/a").respond(200, json={**TASK, "id": "a"})
-    r2 = backend_mock.patch("/tasks/b").respond(200, json={**TASK, "id": "b"})
-    outcome = await execute_tool(ctx, "bulk_update_tasks", {"taskIds": ["a", "b"], "changes": {"dueDate": "2026-12-20"}})
-    assert outcome.ok and r1.called and r2.called
-    assert body_of(r1) == {"dueDate": "2026-12-20"}
-    assert outcome.summary.startswith("Updated 2 tasks")
+async def test_bulk_update_is_one_atomic_backend_call(ctx, backend_mock) -> None:
+    route = backend_mock.post("/tasks/bulk").respond(200, json={"ok": True, "updated": 2, "deleted": 0, "spawned": 1,
+                                                                "tasks": [{**TASK, "id": "a"}, {**TASK, "id": "b"}]})
+    outcome = await execute_tool(ctx, "bulk_update_tasks", {"taskIds": ["a", "b", "a"], "changes": {"dueDate": "2026-12-20"}})
+    assert outcome.ok and route.call_count == 1
+    assert body_of(route) == {"ids": ["a", "b"], "action": "update", "patch": {"dueDate": "2026-12-20"}}
+    assert outcome.summary == "Updated 2 tasks (dueDate → 2026-12-20); 1 repeating task scheduled again"
+    assert outcome.model["spawned"] == 1 and len(outcome.model["updated"]) == 2
+
+
+async def test_bulk_update_failure_changes_nothing(ctx, backend_mock) -> None:
+    backend_mock.post("/tasks/bulk").respond(404, json={"statusCode": 404, "message": "Task not found", "error": "Not Found"})
+    outcome = await execute_tool(ctx, "bulk_update_tasks", {"taskIds": ["a"], "changes": {"status": "done"}})
+    assert outcome.ok is False and outcome.summary == "Not found: Task not found"
 
 
 async def test_confirmed_delete_fetches_name_then_deletes(ctx, backend_mock) -> None:

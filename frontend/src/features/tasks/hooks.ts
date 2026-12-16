@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, type ReorderTaskItem } from '@/lib/api'
-import { patchListItems, removeListItems, rollback, snapshot, toastError } from '@/lib/optimistic'
+import { patchListItems, rollback, snapshot, toastError } from '@/lib/optimistic'
 import { invalidateScopes } from '@/lib/query-client'
 import { qk, SCOPES } from '@/lib/query-keys'
-import type { DashboardData, ID, Task, TaskDetail, TaskFilters, TaskInput } from '@/types'
+import { formatDue } from '@/lib/format'
+import { deferDelete, UNDO_WINDOW_MS, useHiddenIds, withoutHidden } from '@/lib/undo'
+import type { BulkTaskPatch, DashboardData, ID, Task, TaskDetail, TaskFilters, TaskInput } from '@/types'
+import { useCallback } from 'react'
 
 export function useTasks(filters: TaskFilters = {}, opts: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: qk.tasks(filters), queryFn: () => api.tasks.list(filters), enabled: opts.enabled })
+  const hidden = useHiddenIds('task')
+  const select = useCallback((rows: Task[]) => withoutHidden(rows, hidden), [hidden])
+  return useQuery({ queryKey: qk.tasks(filters), queryFn: () => api.tasks.list(filters), enabled: opts.enabled, select })
 }
 
 export function useTask(id: ID | null | undefined) {
@@ -74,12 +79,13 @@ export function useToggleTaskDone() {
       update.mutate(
         { id: task.id, patch: { status: done ? 'done' : 'todo' } },
         {
-          onSuccess: () => {
-            if (done)
-              toast.success('Task completed', {
-                description: task.title,
-                action: { label: 'Undo', onClick: () => update.mutate({ id: task.id, patch: { status: task.status } }) },
-              })
+          onSuccess: (saved) => {
+            if (!done) return
+            const next = saved.nextOccurrence
+            toast.success(next ? 'Done. The next one is scheduled' : 'Task completed', {
+              description: next?.dueDate ? `${task.title} · next due ${formatDue(next.dueDate).label.toLowerCase()}` : task.title,
+              action: { label: 'Undo', onClick: () => update.mutate({ id: task.id, patch: { status: task.status } }) },
+            })
           },
         },
       )
@@ -87,20 +93,55 @@ export function useToggleTaskDone() {
   }
 }
 
-export function useDeleteTask() {
+/**
+ * Undoable delete: the tasks disappear at once, a toast offers Undo for a few seconds, and the
+ * API call (one atomic POST /tasks/bulk for several) runs when the window closes.
+ */
+export function useDeleteTasks() {
+  const qc = useQueryClient()
+  return useCallback(
+    (ids: ID[], label?: string) => {
+      if (!ids.length) return
+      const handle = deferDelete({
+        kind: 'task',
+        ids,
+        commit: (list, o) => (list.length === 1 ? api.tasks.remove(list[0], o) : api.tasks.bulk(list, 'delete', undefined, o)),
+        onCommitted: () => invalidateScopes(qc, SCOPES.tasks),
+        onFailed: (e) => toastError(e, ids.length === 1 ? 'Couldn’t delete the task' : 'Couldn’t delete the tasks'),
+      })
+      toast(label ?? (ids.length === 1 ? 'Task deleted' : `${ids.length} tasks deleted`), {
+        duration: UNDO_WINDOW_MS,
+        action: { label: 'Undo', onClick: () => handle.undo() },
+      })
+    },
+    [qc],
+  )
+}
+
+/** Same patch for many tasks in one transaction (POST /tasks/bulk), optimistic in every list. */
+export function useBulkUpdateTasks() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: ID) => api.tasks.remove(id),
-    onMutate: async (id) => {
-      const snap = await snapshot(qc, ['tasks'])
-      removeListItems(qc, 'tasks', id)
+    mutationFn: ({ ids, patch }: { ids: ID[]; patch: BulkTaskPatch; label?: string }) => api.tasks.bulk(ids, 'update', patch),
+    onMutate: async ({ ids, patch }) => {
+      const snap = await snapshot(qc, ['tasks', 'dashboard'])
+      const { addTags, ...rest } = patch
+      for (const id of ids)
+        patchListItems<Task>(qc, 'tasks', id, (t) => {
+          const next = applyTaskPatch(t, rest as Partial<TaskInput>)
+          return addTags?.length ? { ...next, tags: [...new Set([...t.tags, ...addTags])] } : next
+        })
       return { snap }
     },
     onError: (e, _v, ctx) => {
       rollback(qc, ctx?.snap)
-      toastError(e, 'Couldn’t delete the task')
+      toastError(e, 'Couldn’t update the tasks')
     },
-    onSuccess: () => toast.success('Task deleted'),
+    onSuccess: (res, { label }) => {
+      const n = res.updated
+      const extra = res.spawned ? ` · ${res.spawned} repeating ${res.spawned === 1 ? 'task' : 'tasks'} rescheduled` : ''
+      toast.success(`${label ?? 'Updated'} ${n} ${n === 1 ? 'task' : 'tasks'}${extra}`)
+    },
     onSettled: () => invalidateScopes(qc, SCOPES.tasks),
   })
 }

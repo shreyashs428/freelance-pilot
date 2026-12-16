@@ -30,6 +30,9 @@ INVOICE_FILTER = ["draft", "sent", "overdue", "paid", "outstanding"]
 INVOICE_STATUS = ["draft", "sent", "paid"]
 MEMORY_CATEGORY = ["preference", "fact", "client", "style", "other"]
 PLAN_STATUS = ["pending", "in_progress", "done", "skipped"]
+RECURRENCE_FREQ = ["daily", "weekly", "monthly"]
+CALENDAR_TYPES = ["task", "follow_up", "invoice", "project"]
+WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 PRIORITY_WEIGHT = {"urgent": 40, "high": 25, "medium": 10, "low": 0}
 
@@ -188,13 +191,15 @@ async def search(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
 # Write tools
 # =============================================================================
 
-_TASK_FIELDS = ("title", "description", "status", "priority", "dueDate", "estimateMinutes", "projectId", "prospectId", "parentId", "tags")
+_TASK_FIELDS = ("title", "description", "status", "priority", "dueDate", "estimateMinutes", "projectId", "prospectId", "parentId", "tags", "recurrence")
 
 
 def _task_summary(verb: str, t: dict[str, Any]) -> str:
     s = f"{verb} task {_q(t.get('title'))}"
     if t.get("dueDate"):
         s += f" due {t['dueDate']}"
+    if t.get("recurrenceLabel"):
+        s += f", repeating {str(t['recurrenceLabel'])[0].lower()}{str(t['recurrenceLabel'])[1:]}"
     return s
 
 
@@ -208,14 +213,21 @@ async def update_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     if not body:
         return ToolOutcome(False, "Nothing to update: pass at least one field to change.")
     t = await ctx.backend.patch(f"/tasks/{args['taskId']}", body)
-    changed = ", ".join(f"{k} → {v if v is not None else 'none'}" for k, v in body.items() if k not in ("description", "title"))
+    changed = ", ".join(
+        f"{k} → {(t.get('recurrenceLabel') or 'none') if k == 'recurrence' else (v if v is not None else 'none')}"
+        for k, v in body.items() if k not in ("description", "title")
+    )
     s = f"Updated task {_q(t.get('title'))}" + (f" ({changed})" if changed else "")
     return ToolOutcome(True, s, data=C.ui_task(t), model=C.task(t))
 
 
 async def complete_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     t = await ctx.backend.patch(f"/tasks/{args['taskId']}", {"status": "done"})
-    return ToolOutcome(True, f"Completed task {_q(t.get('title'))}", data=C.ui_task(t), model=C.task(t))
+    s = f"Completed task {_q(t.get('title'))}"
+    nxt = t.get("nextOccurrence")
+    if isinstance(nxt, dict) and nxt.get("dueDate"):
+        s += f"; the next one is due {nxt['dueDate']}"
+    return ToolOutcome(True, s, data=C.ui_task(t), model=C.task(t))
 
 
 async def create_subtasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
@@ -427,23 +439,15 @@ async def bulk_update_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutco
     changes = dict(args["changes"])
     if not changes:
         return ToolOutcome(False, "No changes given.")
-    sem = asyncio.Semaphore(5)
-
-    async def one(task_id: str) -> dict[str, Any]:
-        async with sem:
-            return await ctx.backend.patch(f"/tasks/{task_id}", changes)
-
-    results = await asyncio.gather(*(one(i) for i in args["taskIds"]), return_exceptions=True)
-    updated = [r for r in results if isinstance(r, dict)]
-    failed = [(i, r) for i, r in zip(args["taskIds"], results) if isinstance(r, BaseException)]
-    for _, err in failed:
-        if isinstance(err, BackendError) and err.status == 401:
-            raise err
+    ids = list(dict.fromkeys(args["taskIds"]))
+    # One transaction on the backend: either every task changes or none does.
+    res = await ctx.backend.post("/tasks/bulk", {"ids": ids, "action": "update", "patch": changes}) or {}
+    updated = res.get("tasks") or []
     s = f"Updated {_plural(len(updated), 'task')} ({_describe_changes(changes)})"
-    if failed:
-        s += f"; {len(failed)} failed"
-    model = {"updated": [C.task(t) for t in updated], "failed": [{"taskId": i, "error": getattr(e, "message", str(e))} for i, e in failed]}
-    return ToolOutcome(bool(updated) or not failed, s, data={"items": [C.ui_task(t) for t in updated], "failed": len(failed)}, model=model)
+    if res.get("spawned"):
+        s += f"; {_plural(int(res['spawned']), 'repeating task')} scheduled again"
+    model = {"updated": [C.task(t) for t in updated], "spawned": res.get("spawned") or 0}
+    return ToolOutcome(True, s, data={"items": [C.ui_task(t) for t in updated[:25]], "count": len(updated)}, model=model)
 
 
 # =============================================================================
@@ -554,6 +558,72 @@ async def plan_day(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     }
     summary = f"Planned {_plural(len(schedule[:12]), 'task')} (~{used / 60:.1f}h of {capacity / 60:.0f}h) and {_plural(len(due_follow_ups), 'follow-up')} for {day.isoformat()}"
     return ToolOutcome(True, summary, data={"date": day.isoformat(), "items": [C.ui_task(t) for t in schedule[:12]]}, model=payload)
+
+
+# =============================================================================
+# Calendar, reminders and notifications
+# =============================================================================
+
+async def get_agenda(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        start = parse_date(args["from"]) if args.get("from") else ctx.now.date()
+        end = parse_date(args["to"]) if args.get("to") else start + timedelta(days=6)
+    except ValueError as exc:
+        return ToolOutcome(False, str(exc))
+    if end < start:
+        return ToolOutcome(False, "Invalid range: `to` is before `from`.")
+    if (end - start).days > 91:
+        end = start + timedelta(days=91)
+    params: dict[str, Any] = {"from": start.isoformat(), "to": end.isoformat()}
+    if args.get("types"):
+        params["types"] = ",".join(args["types"])
+    res = await ctx.backend.get("/calendar", **params) or {}
+    items = res.get("items") or []
+    days: dict[str, list[dict[str, Any]]] = {}
+    for it in items[:80]:
+        days.setdefault(str(it.get("date")), []).append(C.calendar_item(it))
+    overdue = sum(1 for it in items if it.get("overdue"))
+    open_items = sum(1 for it in items if not it.get("done"))
+    model: dict[str, Any] = {
+        "range": params,
+        "today": res.get("today") or ctx.now.date().isoformat(),
+        "days": [{"date": d, "weekday": date.fromisoformat(d).strftime("%a"), "items": v} for d, v in days.items()],
+        "count": len(items),
+    }
+    if len(items) > 80:
+        model["truncated"] = True
+        model["note"] = "Showing the first 80 items. Ask for a shorter range or fewer types."
+    span = start.isoformat() if start == end else f"{start.isoformat()} to {end.isoformat()}"
+    summary = f"{_plural(open_items, 'open item')} on the calendar for {span}" + (f" ({overdue} overdue)" if overdue else "") if items else f"Nothing on the calendar for {span}"
+    data = {"from": params["from"], "to": params["to"], "count": len(items), "items": [_without_none({"type": i.get("type"), "id": i.get("entityId"), "title": i.get("title"), "date": i.get("date")}) for i in items[:8]]}
+    return ToolOutcome(True, summary, data=data, model=model)
+
+
+async def get_notifications(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    feed = await ctx.backend.get("/notifications") or {}
+    items = feed.get("items") or []
+    if args.get("unreadOnly"):
+        items = [n for n in items if not n.get("read")]
+    unread = int(feed.get("unread") or 0)
+    summary = f"{_plural(len(items), 'alert')} ({unread} unread)" if items else "No alerts right now"
+    model = C.capped(items, C.notification, limit=20)
+    model["unread"] = unread
+    return ToolOutcome(True, summary, data={"unread": unread, "count": len(items)}, model=model)
+
+
+_RESCHEDULE_NOUN = {"task": "task", "follow_up": "follow-up", "invoice": "invoice due date", "project": "project deadline"}
+
+
+async def reschedule_item(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        day = parse_date(args["date"])
+    except ValueError as exc:
+        return ToolOutcome(False, str(exc))
+    item = await ctx.backend.post("/calendar/reschedule", {"type": args["type"], "id": args["id"], "date": day.isoformat()}) or {}
+    when = f"{day:%a} {day.isoformat()}" + (f" at {item['time']}" if item.get("time") else "")
+    s = f"Moved the {_RESCHEDULE_NOUN[args['type']]} {_q(item.get('title'))} to {when}"
+    data = _without_none({"type": item.get("type"), "id": item.get("entityId"), "title": item.get("title"), "date": item.get("date"), "time": item.get("time")})
+    return ToolOutcome(True, s, data=data, model=C.calendar_item(item) | {"date": item.get("date")})
 
 
 # =============================================================================
@@ -678,6 +748,22 @@ async def delete_invoice(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
 # Registry definition
 # =============================================================================
 
+_RECURRENCE = {
+    "type": ["object", "null"],
+    "description": "Make it a repeating task (completing it creates the next one). null stops repeating. "
+                   "E.g. every weekday: {freq: weekly, weekdays: [1,2,3,4,5]}; monthly on the 1st: {freq: monthly, monthDay: 1}.",
+    "properties": {
+        "freq": _enum(RECURRENCE_FREQ, "How often."),
+        "interval": _int("Every N days/weeks/months (default 1).", minimum=1, maximum=365),
+        "weekdays": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 7}, "maxItems": 7,
+                     "description": "Weekly only: ISO weekdays, 1 = Monday … 7 = Sunday (default: the due date's weekday)."},
+        "monthDay": _int("Monthly only: day of the month 1-31 (default: the due date's day).", minimum=1, maximum=31),
+        "until": _date("Last date the series may run to (optional).", nullable=True),
+    },
+    "required": ["freq"],
+    "additionalProperties": False,
+}
+
 _TASK_PROPS: dict[str, Any] = {
     "title": _str("Short, action-oriented title (starts with a verb).", minLength=1, maxLength=200),
     "description": _str("Optional details or acceptance notes.", nullable=True),
@@ -688,6 +774,7 @@ _TASK_PROPS: dict[str, Any] = {
     "projectId": {**_id("project"), "type": ["string", "null"]},
     "prospectId": {**_id("prospect"), "type": ["string", "null"]},
     "tags": _TAGS,
+    "recurrence": _RECURRENCE,
 }
 
 _PROSPECT_PROPS: dict[str, Any] = {
@@ -869,6 +956,19 @@ def build_tools() -> list[Tool]:
              "Use for 'what should I focus on / do next?', 'anything I'm forgetting?' and to suggest a useful next step.",
              _obj({"limit": _int("How many actions (default 6).", minimum=1, maximum=12)}),
              get_next_actions, "read", "Working out your next best actions…", "your next actions"),
+        Tool("get_agenda", "Calendar view of everything with a date: tasks due, follow-ups (with times), invoice due dates and project deadlines, "
+             "grouped by day, with overdue flags and repeating tasks. Defaults to the next 7 days from today. Use for 'what's on this week', "
+             "'what's due on Friday', 'my schedule' and before moving things around.",
+             _obj({
+                 "from": _date("First day (default today)."),
+                 "to": _date("Last day (default 6 days after `from`, max 92 days)."),
+                 "types": {"type": "array", "items": {"type": "string", "enum": CALENDAR_TYPES}, "minItems": 1, "maxItems": 4, "uniqueItems": True,
+                           "description": "Only these kinds: task, follow_up, invoice, project."},
+             }), get_agenda, "read", "Checking your calendar…", "your calendar"),
+        Tool("get_notifications", "The user's in-app alerts: overdue and due-today tasks and follow-ups, overdue invoices, a timer left running "
+             "for hours and project deadlines in the next 3 days, with read/unread state. Use for 'any alerts?', 'what needs my attention?'.",
+             _obj({"unreadOnly": {"type": "boolean", "description": "Only unread alerts."}}),
+             get_notifications, "read", "Checking your alerts…", "your alerts"),
         Tool("list_memories", "Everything you remember long-term about the user (preferences, facts, client notes, writing style), with ids. "
              "Use when they ask what you remember, or before correcting/forgetting a memory not shown in your context.",
              _obj({"q": _str("Only memories containing this text."), "category": _enum(MEMORY_CATEGORY, "Only this category.")}),
@@ -892,9 +992,10 @@ def build_tools() -> list[Tool]:
                  }, ["title"])},
              }, ["steps"]), update_plan, "meta", "Planning the steps…", "the plan"),
         # ---- write
-        Tool("create_task", "Create a task. Link it to a project or prospect when the user's context makes that clear.",
+        Tool("create_task", "Create a task. Link it to a project or prospect when the user's context makes that clear. "
+             "For routines ('every Monday', 'monthly on the 1st', 'daily') set `recurrence`; give the first due date as dueDate.",
              _obj({**_TASK_PROPS, "parentId": _id("parent task, to create a subtask")}, ["title"]), create_task, "write", "Creating the task…", "tasks"),
-        Tool("update_task", "Change fields of an existing task (only send fields that change). Use null to clear dueDate, estimateMinutes, description, projectId or prospectId.",
+        Tool("update_task", "Change fields of an existing task (only send fields that change). Use null to clear dueDate, estimateMinutes, description, projectId, prospectId or recurrence (stop repeating).",
              _obj({"taskId": _id("task"), **_TASK_PROPS}, ["taskId"]), update_task, "write", "Updating the task…", "tasks"),
         Tool("complete_task", "Mark a task as done (records the completion time). Use update_task for other status changes.",
              _obj({"taskId": _id("task")}, ["taskId"]), complete_task, "write", "Completing the task…", "tasks"),
@@ -945,6 +1046,13 @@ def build_tools() -> list[Tool]:
                  "projectId": _id("project"),
                  "billable": {"type": "boolean", "description": "Billable time (default true)."},
              }), start_timer, "write", "Starting the timer…", "your timer"),
+        Tool("reschedule_item", "Move a dated item to another day: a task's due date, a follow-up (keeps its time of day), a sent/draft "
+             "invoice's due date or a project deadline. Use the item id from get_agenda or a list tool.",
+             _obj({
+                 "type": _enum(CALENDAR_TYPES, "What kind of item."),
+                 "id": _id("task, follow-up, invoice or project"),
+                 "date": _date("The new day."),
+             }, ["type", "id", "date"]), reschedule_item, "write", "Rescheduling…", "your calendar"),
         Tool("stop_timer", "Stop the running timer, if any.", _obj({}), stop_timer, "write", "Stopping the timer…", "your timer"),
         Tool("create_invoice", "Create a DRAFT invoice (the user reviews it before sending). With a projectId or prospectId and no items, it bills all their "
              "unbilled billable time (one line per task at the project's rate); add fixed-price `items` for milestones or fees. Numbering, "
@@ -994,7 +1102,7 @@ def build_tools() -> list[Tool]:
              _obj({"projectId": _id("project")}, ["projectId"]), delete_project, "confirm", "Preparing to delete the project…", "projects", confirm_delete_project),
         Tool("delete_invoice", "Delete a draft invoice (its time becomes unbilled again). Sent or paid invoices cannot be deleted. The user is asked to confirm; just call it.",
              _obj({"invoiceId": _id("invoice")}, ["invoiceId"]), delete_invoice, "confirm", "Preparing to delete the invoice…", "invoices", confirm_delete_invoice),
-        Tool("bulk_update_tasks", "Apply the same change to several tasks at once (e.g. reschedule, reprioritise, close). The user is asked to confirm; just call it.",
+        Tool("bulk_update_tasks", "Apply the same change to several tasks at once, all or nothing (e.g. reschedule, reprioritise, close). The user is asked to confirm; just call it.",
              _obj({
                  "taskIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 50, "description": "Task UUIDs from list_tasks."},
                  "changes": _obj({

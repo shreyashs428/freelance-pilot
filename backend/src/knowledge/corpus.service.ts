@@ -5,6 +5,7 @@ import type { CorpusSourceType } from '../common/enums';
 import { Project } from '../projects/project.entity';
 import { Activity } from '../prospects/activity.entity';
 import { Prospect } from '../prospects/prospect.entity';
+import { describeRecurrence } from '../tasks/recurrence';
 import { Task } from '../tasks/task.entity';
 import type { User } from '../users/user.entity';
 import { KnowledgeDoc } from './knowledge-doc.entity';
@@ -155,6 +156,7 @@ export class CorpusService {
           t.projectId && pNameOr(prName(t.projectId), 'Project'),
           t.prospectId && pNameOr(pName(t.prospectId), 'Client'),
           t.tags?.length ? `Tags: ${t.tags.join(', ')}` : null,
+          t.recurrence && `Repeats: ${describeRecurrence(t.recurrence)}`,
           t.completedAt && `Completed: ${t.completedAt.slice(0, 10)}`,
           t.description && `\n${t.description}`,
         ),

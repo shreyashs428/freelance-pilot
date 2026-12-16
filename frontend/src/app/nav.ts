@@ -1,6 +1,7 @@
 import {
   BellRing,
   BookOpenText,
+  CalendarDays,
   FolderKanban,
   LayoutDashboard,
   ListChecks,
@@ -24,6 +25,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, shortcut: 'g d', end: true },
   { to: '/tasks', label: 'Tasks', icon: ListChecks, shortcut: 'g t' },
+  { to: '/calendar', label: 'Calendar', icon: CalendarDays, shortcut: 'g a' },
   { to: '/prospects', label: 'Prospects', icon: Users, shortcut: 'g p' },
   { to: '/follow-ups', label: 'Follow-ups', icon: BellRing, shortcut: 'g f' },
   { to: '/projects', label: 'Projects', icon: FolderKanban, shortcut: 'g j' },

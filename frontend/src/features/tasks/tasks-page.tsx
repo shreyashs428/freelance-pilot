@@ -10,6 +10,7 @@ import { QuickAdd } from './quick-add'
 import { TaskBoard } from './task-board'
 import { TaskFiltersBar, toApiFilters, type TaskFilterState } from './task-filters'
 import { TaskList } from './task-list'
+import { SavedViewsBar } from '@/features/views/saved-views-bar'
 
 type View = 'board' | 'list'
 
@@ -23,12 +24,14 @@ export default function TasksPage() {
     projectId: params.get('projectId') ?? '',
     prospectId: params.get('prospectId') ?? '',
     due: params.get('due') ?? '',
+    tag: params.get('tag') ?? '',
+    recurring: params.get('recurring') ?? '',
   }
   const q = useDebounce(filters.q.trim(), 250)
   const apiFilters = useMemo(
     () => ({ ...toApiFilters(filters, q), includeDone: view === 'board' ? true : showDone }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [q, filters.priority, filters.projectId, filters.prospectId, filters.due, view, showDone],
+    [q, filters.priority, filters.projectId, filters.prospectId, filters.due, filters.tag, filters.recurring, view, showDone],
   )
   const tasks = useTasks(apiFilters)
   const openCreate = useUiStore((s) => s.openCreate)
@@ -71,6 +74,7 @@ export default function TasksPage() {
         }
       />
       <div className="mb-4 space-y-3">
+        <SavedViewsBar scope="tasks" />
         <QuickAdd defaults={filters.projectId ? { projectId: filters.projectId } : undefined} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TaskFiltersBar value={filters} onChange={(p) => update(p as Record<string, string>)} />
@@ -89,7 +93,7 @@ export default function TasksPage() {
       ) : view === 'board' ? (
         <TaskBoard tasks={tasks.data ?? []} filters={apiFilters} loading={tasks.isLoading} />
       ) : (
-        <TaskList tasks={tasks.data ?? []} loading={tasks.isLoading} />
+        <TaskList tasks={tasks.data ?? []} loading={tasks.isLoading} onTag={(tag) => update({ tag })} />
       )}
     </Page>
   )

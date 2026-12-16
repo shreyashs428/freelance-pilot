@@ -1,19 +1,21 @@
-import { Calendar, Clock, ExternalLink, FolderKanban, Play, Plus, Sparkles, Square, Trash2, UserRound } from 'lucide-react'
+import { ArrowRight, Calendar, Clock, ExternalLink, FolderKanban, Play, Plus, Repeat, Sparkles, Square, Timer, Trash2, UserRound } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, CheckCircle, ConfirmDialog, Drawer, Field, Input, ProgressBar, Select, Skeleton, Textarea, Tooltip } from '@/components/ui'
+import { Button, CheckCircle, Drawer, Field, Input, ProgressBar, Select, Skeleton, Textarea, Tooltip } from '@/components/ui'
 import { TagInput } from '@/components/tag-input'
 import { useAiEnabled, useBreakdownTask } from '@/features/ai/hooks'
 import { useProjects } from '@/features/projects/hooks'
 import { useProspects } from '@/features/prospects/hooks'
 import { useRunningTimer, useStartTimer, useStopTimer } from '@/features/time/hooks'
 import { PRIORITY_META, STATUS_META } from '@/lib/constants'
-import { formatDuration, formatRelativeTime } from '@/lib/format'
+import { formatDue, formatDuration, formatRelativeTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useUiStore } from '@/stores/ui'
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskDetail, type TaskInput, type TaskPriority, type TaskStatus } from '@/types'
-import { useCreateTask, useDeleteTask, useTask, useToggleTaskDone, useUpdateTask } from './hooks'
+import { useFocusStore } from '@/features/focus/focus-store'
+import { useCreateTask, useDeleteTasks, useTask, useToggleTaskDone, useUpdateTask } from './hooks'
+import { RecurrencePicker } from './recurrence-picker'
 
 export function TaskDrawer() {
   const taskId = useUiStore((s) => s.taskId)
@@ -46,7 +48,8 @@ export function TaskDrawer() {
 
 function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => void }) {
   const update = useUpdateTask()
-  const del = useDeleteTask()
+  const deleteTasks = useDeleteTasks()
+  const startFocus = useFocusStore((s) => s.start)
   const toggle = useToggleTaskDone()
   const createSub = useCreateTask({ silent: true })
   const projects = useProjects()
@@ -61,7 +64,6 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description ?? '')
   const [newSub, setNewSub] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const save = (patch: Partial<TaskInput>) => update.mutate({ id: task.id, patch })
   const timerOnThis = running?.taskId === task.id
@@ -107,8 +109,22 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
             Break down with AI
           </Button>
         )}
-        <Tooltip content="Delete task">
-          <Button size="icon-sm" variant="ghost" aria-label="Delete task" className="ml-auto text-fg-subtle hover:text-rose-500" onClick={() => setConfirmDelete(true)}>
+        {task.status !== 'done' && (
+          <Button size="sm" variant="ghost" leftIcon={<Timer />} onClick={() => startFocus({ taskId: task.id, title: task.title, projectId: task.projectId })}>
+            Focus
+          </Button>
+        )}
+        <Tooltip content="Delete task (you can undo)">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Delete task"
+            className="ml-auto text-fg-subtle hover:text-rose-500"
+            onClick={() => {
+              onClose()
+              deleteTasks([task.id], `Deleted “${task.title}”`)
+            }}
+          >
             <Trash2 />
           </Button>
         </Tooltip>
@@ -142,10 +158,29 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
         <Field label="Prospect">
           <Select value={task.prospectId ?? ''} onChange={(e) => save({ prospectId: e.target.value || null })} placeholder="No prospect" options={(prospects.data ?? []).map((p) => ({ value: p.id, label: p.name }))} />
         </Field>
+        {!task.parentId && (
+          <Field label="Repeat" className="sm:col-span-2">
+            <RecurrencePicker value={task.recurrence} dueDate={task.dueDate} onChange={(recurrence) => save({ recurrence })} />
+          </Field>
+        )}
         <Field label="Tags" className="sm:col-span-2">
           <TagInput value={task.tags} onChange={(tags) => save({ tags })} />
         </Field>
       </div>
+
+      {task.nextOccurrence && (
+        <button
+          type="button"
+          onClick={() => openTask(task.nextOccurrence!.id)}
+          className="flex items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-left text-[13px] text-accent transition-colors hover:bg-accent/15"
+        >
+          <Repeat className="size-4 shrink-0" />
+          <span className="flex-1">
+            Next occurrence {task.nextOccurrence.dueDate ? `due ${formatDue(task.nextOccurrence.dueDate).label.toLowerCase()}` : 'created'}
+          </span>
+          <ArrowRight className="size-4" />
+        </button>
+      )}
 
       <Field label="Description">
         <Textarea
@@ -221,21 +256,6 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
         </div>
       </section>
 
-      <ConfirmDialog
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title="Delete this task?"
-        description={`“${task.title}” and its subtasks will be permanently removed.`}
-        loading={del.isPending}
-        onConfirm={() =>
-          del.mutate(task.id, {
-            onSuccess: () => {
-              setConfirmDelete(false)
-              onClose()
-            },
-          })
-        }
-      />
     </div>
   )
 }

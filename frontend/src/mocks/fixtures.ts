@@ -11,7 +11,9 @@ import type {
   Memory,
   Project,
   Prospect,
+  SavedView,
   Task,
+  TaskRecurrence,
   TimeEntry,
   User,
 } from '@/types'
@@ -27,6 +29,8 @@ export const DEMO_BILLING = {
   paymentTermsDays: 14,
 } satisfies Partial<User>
 const now = () => Date.now()
+/** Days from today to the next Friday (today when it is Friday). */
+const fridayOffset = () => (5 - new Date(now()).getDay() + 7) % 7
 export const iso = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
 export const isoDate = (offsetDays = 0) => {
   const d = new Date(now() + offsetDays * DAY)
@@ -38,7 +42,10 @@ const at = (offsetDays: number, hour: number, minute = 0) => {
   return d.toISOString()
 }
 
-export type TaskRow = Omit<Task, 'projectName' | 'prospectName' | 'subtaskCount' | 'subtaskDoneCount' | 'trackedMinutes'>
+export type TaskRow = Omit<Task, 'projectName' | 'prospectName' | 'subtaskCount' | 'subtaskDoneCount' | 'trackedMinutes' | 'recurrence' | 'recurrenceLabel' | 'nextOccurrence'> & {
+  recurrence?: TaskRecurrence | null
+  nextOccurrenceId?: string | null
+}
 export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskCount'>
 export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes'>
 export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes' | 'invoiceNumber'> & { invoiceItemId?: string | null }
@@ -59,6 +66,9 @@ export interface MockDb {
   conversations: Conversation[]
   messages: ChatMessage[]
   memories: Memory[]
+  views: SavedView[]
+  /** Notification ids the user has read. */
+  readNotifications: string[]
   lastSyncedAt: string
 }
 
@@ -116,6 +126,8 @@ export function seed(): MockDb {
     t('t3a', 'Line chart', 'done', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
     t('t3b', 'Bar chart with stacking', 'in_progress', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
     t('t3c', 'Tooltip + legend', 'todo', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
+    t('t11', 'Weekly review: plan next week', 'todo', 'medium', fridayOffset(), { tags: ['admin', 'routine'], estimateMinutes: 30, recurrence: { freq: 'weekly', interval: 1, weekdays: [5], monthDay: null, until: null } }),
+    t('t12', 'Log yesterday’s time', 'todo', 'low', 0, { tags: ['routine'], estimateMinutes: 10, recurrence: { freq: 'weekly', interval: 1, weekdays: [1, 2, 3, 4, 5], monthDay: null, until: null } }),
   ]
 
   const a = (id: string, prospectId: string, type: Activity['type'], content: string, daysAgo: number): Activity => ({ id, prospectId, type, content, occurredAt: iso(-daysAgo * DAY), createdAt: iso(-daysAgo * DAY) })
@@ -202,5 +214,13 @@ export function seed(): MockDb {
     { id: 'mem3', content: 'Acme Corp needs a phased timeline in every proposal.', category: 'client', source: 'agent', pinned: false, createdAt: iso(-6 * DAY), updatedAt: iso(-6 * DAY) },
   ]
 
-  return { user, tasks, prospects, activities, followUps, projects, time, docs, invoices, conversations, messages, memories, lastSyncedAt: iso(-3600_000) }
+  const view = (id: string, scope: SavedView['scope'], name: string, filters: Record<string, string>, position: number): SavedView => ({ id, scope, name, filters, position, createdAt: created, updatedAt: created })
+  const views: SavedView[] = [
+    view('v1', 'tasks', 'Urgent this week', { priority: 'urgent', due: 'week' }, 0),
+    view('v2', 'tasks', 'Sales follow-through', { tag: 'sales' }, 1),
+    view('v3', 'tasks', 'Routines', { recurring: 'true' }, 2),
+    view('v4', 'prospects', 'Upwork leads', { source: 'upwork' }, 0),
+  ]
+
+  return { user, tasks, prospects, activities, followUps, projects, time, docs, invoices, conversations, messages, memories, views, readNotifications: [], lastSyncedAt: iso(-3600_000) }
 }

@@ -1,19 +1,16 @@
-import { ArrowDown, ArrowUp, CheckCheck, ChevronRight, Flag, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarDays, CheckCheck, ChevronRight, CircleDot, Flag, FolderKanban, Keyboard, Repeat, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useMemo, useState } from 'react'
-import { toast } from 'sonner'
-import { Button, Checkbox, CheckCircle, ConfirmDialog, DropdownMenu, EmptyState, Skeleton, Tag } from '@/components/ui'
-import { api } from '@/lib/api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Checkbox, CheckCircle, DropdownMenu, EmptyState, Kbd, Skeleton, Tooltip } from '@/components/ui'
+import { useProjects } from '@/features/projects/hooks'
+import { useHotkeys } from '@/hooks/use-hotkeys'
 import { PRIORITY_META, STATUS_META } from '@/lib/constants'
-import { formatDuration } from '@/lib/format'
-import { invalidateScopes } from '@/lib/query-client'
-import { SCOPES } from '@/lib/query-keys'
+import { addDays, formatDuration, startOfWeek, toISODate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useUiStore } from '@/stores/ui'
 import { TASK_PRIORITIES, TASK_STATUSES, type Task, type TaskPriority, type TaskStatus } from '@/types'
-import { useQueryClient } from '@tanstack/react-query'
 import { ListChecks } from 'lucide-react'
-import { useToggleTaskDone } from './hooks'
+import { useBulkUpdateTasks, useDeleteTasks, useToggleTaskDone } from './hooks'
 import { DueLabel, PriorityBadge } from './task-badges'
 
 type SortKey = 'position' | 'title' | 'priority' | 'dueDate' | 'project'
@@ -48,15 +45,29 @@ function SortHeader({ label, k, sort, setSort, className }: { label: string; k: 
   )
 }
 
-export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean }) {
+/** Due-date shortcuts for the bulk bar, as local dates. */
+function duePresets(now = new Date()) {
+  const nextMonday = addDays(startOfWeek(now), 7)
+  return [
+    { label: 'Today', value: toISODate(now) },
+    { label: 'Tomorrow', value: toISODate(addDays(now, 1)) },
+    { label: 'Next week (Mon)', value: toISODate(nextMonday) },
+    { label: 'In two weeks', value: toISODate(addDays(now, 14)) },
+  ]
+}
+
+export function TaskList({ tasks, loading, onTag }: { tasks: Task[]; loading?: boolean; onTag?: (tag: string) => void }) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'position', dir: 1 })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [collapsed, setCollapsed] = useState<Set<TaskStatus>>(new Set())
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [bulkBusy, setBulkBusy] = useState(false)
+  const [cursor, setCursor] = useState<string | null>(null)
   const openTask = useUiStore((s) => s.openTask)
   const toggle = useToggleTaskDone()
-  const qc = useQueryClient()
+  const bulkUpdate = useBulkUpdateTasks()
+  const deleteTasks = useDeleteTasks()
+  const projects = useProjects()
+  const listRef = useRef<HTMLDivElement>(null)
+  const bulkBusy = bulkUpdate.isPending
 
   const groups = useMemo(() => {
     const sorted = [...tasks].sort((a, b) => compare(a, b, sort.key) * sort.dir)
@@ -75,16 +86,55 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
       return n
     })
 
-  const bulk = async (label: string, fn: (id: string) => Promise<unknown>) => {
-    setBulkBusy(true)
-    const results = await Promise.allSettled(selectedIds.map(fn))
-    setBulkBusy(false)
-    const failed = results.filter((r) => r.status === 'rejected').length
-    invalidateScopes(qc, SCOPES.tasks)
+  const runBulk = (label: string, patch: Parameters<typeof bulkUpdate.mutate>[0]['patch']) =>
+    bulkUpdate.mutate({ ids: selectedIds, patch, label }, { onSuccess: () => setSelected(new Set()) })
+  const deleteSelected = (ids = selectedIds) => {
+    deleteTasks(ids)
     setSelected(new Set())
-    if (failed) toast.error(`${failed} of ${results.length} tasks couldn’t be updated`)
-    else toast.success(`${label} ${results.length} ${results.length === 1 ? 'task' : 'tasks'}`)
   }
+
+  // Keyboard-first: j/k move, x select, Enter open, e complete, Delete removes, Esc clears.
+  const order = useMemo(() => groups.flatMap((g) => (collapsed.has(g.status) ? [] : g.items)), [groups, collapsed])
+  const cursorIndex = cursor ? order.findIndex((t) => t.id === cursor) : -1
+  const move = (delta: number) => {
+    if (!order.length) return
+    const next = order[Math.max(0, Math.min(order.length - 1, cursorIndex < 0 ? 0 : cursorIndex + delta))]
+    setCursor(next.id)
+  }
+  useEffect(() => {
+    if (cursor) listRef.current?.querySelector(`[data-task-row="${cursor}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [cursor])
+  const current = cursorIndex >= 0 ? order[cursorIndex] : undefined
+  const idle = () => document.activeElement === document.body || document.activeElement === null
+  useHotkeys(
+    {
+      j: () => move(1),
+      k: () => move(-1),
+      // Row actions only while a row has the keyboard cursor, so Enter/Delete keep their usual meaning elsewhere.
+      ...(current
+        ? {
+            ArrowDown: (e: KeyboardEvent) => {
+              e.preventDefault()
+              move(1)
+            },
+            ArrowUp: (e: KeyboardEvent) => {
+              e.preventDefault()
+              move(-1)
+            },
+            x: () => toggleSel(current.id),
+            o: () => openTask(current.id),
+            e: () => toggle.toggle(current),
+            ...(idle() ? { Enter: () => openTask(current.id) } : {}),
+            Delete: () => deleteSelected(selectedIds.length ? selectedIds : [current.id]),
+            Escape: () => {
+              setSelected(new Set())
+              setCursor(null)
+            },
+          }
+        : {}),
+    },
+    !loading && tasks.length > 0,
+  )
 
   if (loading) {
     return (
@@ -101,7 +151,7 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={listRef}>
       <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-soft">
         <div className="flex items-center gap-3 border-b border-border bg-surface-2/50 px-3 py-2">
           <Checkbox checked={allSelected} indeterminate={selectedIds.length > 0} onChange={(c) => setSelected(c ? new Set(visibleIds) : new Set())} label="Select all tasks" />
@@ -141,20 +191,40 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
                         layout="position"
                         initial={{ opacity: 0, x: -4 }}
                         animate={{ opacity: 1, x: 0, transition: { delay: Math.min(i, 12) * 0.02 } }}
-                        className={cn('group flex items-center gap-3 border-b border-border px-3 py-2 last:border-b-0 hover:bg-surface-2/60', selected.has(t.id) && 'bg-accent-soft')}
+                        data-task-row={t.id}
+                        aria-current={cursor === t.id || undefined}
+                        onMouseEnter={() => cursor && setCursor(t.id)}
+                        className={cn(
+                          'group relative flex items-center gap-3 border-b border-border px-3 py-2 last:border-b-0 hover:bg-surface-2/60',
+                          selected.has(t.id) && 'bg-accent-soft',
+                          cursor === t.id && 'bg-surface-2 before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-accent',
+                        )}
                       >
                         <Checkbox checked={selected.has(t.id)} onChange={() => toggleSel(t.id)} label={`Select ${t.title}`} />
                         <CheckCircle checked={t.status === 'done'} onChange={() => toggle.toggle(t)} label={`Complete ${t.title}`} size="sm" />
                         <button type="button" onClick={() => openTask(t.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                           <span className={cn('truncate text-[13px] font-medium', t.status === 'done' && 'text-fg-subtle line-through')}>{t.title}</span>
+                          {t.recurrenceLabel && (
+                            <span title={t.recurrenceLabel} className="shrink-0 text-accent">
+                              <Repeat className="size-3.5" aria-label={`Repeats: ${t.recurrenceLabel}`} />
+                            </span>
+                          )}
                           {t.subtaskCount > 0 && <span className="shrink-0 text-[11px] tabular text-fg-subtle">{t.subtaskDoneCount}/{t.subtaskCount}</span>}
                           {t.trackedMinutes > 0 && <span className="hidden shrink-0 text-[11px] tabular text-fg-subtle lg:inline">{formatDuration(t.trackedMinutes)}</span>}
-                          <span className="hidden gap-1 xl:flex">
-                            {t.tags.slice(0, 2).map((tag) => (
-                              <Tag key={tag}>{tag}</Tag>
-                            ))}
-                          </span>
                         </button>
+                        <span className="hidden gap-1 xl:flex">
+                          {t.tags.slice(0, 2).map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => onTag?.(tag)}
+                              title={`Show tasks tagged ${tag}`}
+                              className="inline-flex h-5 items-center rounded-md bg-surface-2 px-1.5 text-[11px] font-medium text-fg-muted ring-1 ring-inset ring-border transition-colors hover:text-accent hover:ring-accent/40"
+                            >
+                              #{tag}
+                            </button>
+                          ))}
+                        </span>
                         <span className="hidden w-36 truncate text-xs text-fg-subtle md:block">{t.projectName ?? '—'}</span>
                         <span className="hidden w-24 sm:block">
                           <PriorityBadge priority={t.priority} />
@@ -185,16 +255,26 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
           >
             <span className="text-[13px] font-medium tabular">{selectedIds.length} selected</span>
             <div className="ml-auto flex flex-wrap items-center gap-1">
-              <Button size="sm" variant="ghost" leftIcon={<CheckCheck />} loading={bulkBusy} onClick={() => bulk('Completed', (id) => api.tasks.update(id, { status: 'done' }))}>
+              <Button size="sm" variant="ghost" leftIcon={<CheckCheck />} loading={bulkBusy} onClick={() => runBulk('Completed', { status: 'done' })}>
                 Complete
               </Button>
+              <DropdownMenu
+                label="Set status"
+                placement="top-start"
+                items={TASK_STATUSES.map((st: TaskStatus) => ({ label: STATUS_META[st].label, icon: <CircleDot />, onSelect: () => runBulk('Updated', { status: st }) }))}
+                trigger={(p) => (
+                  <Button {...p} size="sm" variant="ghost" leftIcon={<CircleDot />} disabled={bulkBusy} className="max-sm:hidden">
+                    Status
+                  </Button>
+                )}
+              />
               <DropdownMenu
                 label="Set priority"
                 placement="top-start"
                 items={TASK_PRIORITIES.map((p: TaskPriority) => ({
                   label: PRIORITY_META[p].label,
                   icon: <Flag />,
-                  onSelect: () => void bulk('Updated', (id) => api.tasks.update(id, { priority: p })),
+                  onSelect: () => runBulk('Updated', { priority: p }),
                 }))}
                 trigger={(p) => (
                   <Button {...p} size="sm" variant="ghost" leftIcon={<Flag />} disabled={bulkBusy}>
@@ -202,9 +282,39 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
                   </Button>
                 )}
               />
-              <Button size="sm" variant="ghost" className="text-rose-600 dark:text-rose-400" leftIcon={<Trash2 />} disabled={bulkBusy} onClick={() => setConfirmDelete(true)}>
-                Delete
-              </Button>
+              <DropdownMenu
+                label="Set due date"
+                placement="top-start"
+                items={[
+                  ...duePresets().map((d) => ({ label: d.label, icon: <CalendarDays />, onSelect: () => runBulk('Rescheduled', { dueDate: d.value }) })),
+                  { type: 'separator' as const },
+                  { label: 'Clear due date', icon: <X />, onSelect: () => runBulk('Updated', { dueDate: null }) },
+                ]}
+                trigger={(p) => (
+                  <Button {...p} size="sm" variant="ghost" leftIcon={<CalendarDays />} disabled={bulkBusy}>
+                    Due
+                  </Button>
+                )}
+              />
+              <DropdownMenu
+                label="Move to project"
+                placement="top-start"
+                items={[
+                  ...(projects.data ?? []).map((pr) => ({ label: pr.name, icon: <FolderKanban />, onSelect: () => runBulk('Moved', { projectId: pr.id }) })),
+                  { type: 'separator' as const },
+                  { label: 'No project', icon: <X />, onSelect: () => runBulk('Updated', { projectId: null }) },
+                ]}
+                trigger={(p) => (
+                  <Button {...p} size="sm" variant="ghost" leftIcon={<FolderKanban />} disabled={bulkBusy} className="max-sm:hidden">
+                    Project
+                  </Button>
+                )}
+              />
+              <Tooltip content="Delete (you can undo)">
+                <Button size="sm" variant="ghost" className="text-rose-600 dark:text-rose-400" leftIcon={<Trash2 />} disabled={bulkBusy} onClick={() => deleteSelected()}>
+                  Delete
+                </Button>
+              </Tooltip>
               <Button size="icon-sm" variant="ghost" aria-label="Clear selection" onClick={() => setSelected(new Set())}>
                 <X />
               </Button>
@@ -212,18 +322,9 @@ export function TaskList({ tasks, loading }: { tasks: Task[]; loading?: boolean 
           </motion.div>
         )}
       </AnimatePresence>
-
-      <ConfirmDialog
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title={`Delete ${selectedIds.length} ${selectedIds.length === 1 ? 'task' : 'tasks'}?`}
-        description="This can’t be undone. Subtasks and their time entries may be removed too."
-        loading={bulkBusy}
-        onConfirm={async () => {
-          await bulk('Deleted', (id) => api.tasks.remove(id))
-          setConfirmDelete(false)
-        }}
-      />
+      <p className="mt-2 hidden items-center gap-1.5 text-[11px] text-fg-subtle md:flex">
+        <Keyboard className="size-3.5" /> <Kbd>J</Kbd>/<Kbd>K</Kbd> move · <Kbd>X</Kbd> select · <Kbd>E</Kbd> complete · <Kbd>O</Kbd> open · <Kbd>Del</Kbd> delete
+      </p>
     </div>
   )
 }

@@ -46,7 +46,10 @@ Task {
   tags: string[], position: number, completedAt: string|null, createdAt, updatedAt,
   // denormalised for display (always present, may be null):
   projectName: string|null, prospectName: string|null,
-  subtaskCount: number, subtaskDoneCount: number, trackedMinutes: number
+  subtaskCount: number, subtaskDoneCount: number, trackedMinutes: number,
+  // Round 3 (recurring tasks):
+  recurrence: TaskRecurrence|null, recurrenceLabel: string|null /* "Every 2 weeks on Mon, Thu" */,
+  nextOccurrence: { id, dueDate: string|null }|null /* the occurrence created when this one was completed */
 }
 
 Prospect {
@@ -93,12 +96,13 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `POST /api/auth/demo` → `{ accessToken, user }` creates/resets a demo account filled with sample data (only when `ALLOW_DEMO=true`, default true in dev)
 
 ### Tasks
-- `GET /api/tasks?status=&priority=&projectId=&prospectId=&parentId=&q=&due=today|overdue|week|none&includeDone=true|false` → `Task[]` (default excludes subtasks unless `parentId` given; sorted by status, position)
-- `POST /api/tasks` `{ title, description?, status?, priority?, dueDate?, estimateMinutes?, projectId?, prospectId?, parentId?, tags? }` → `Task`
+- `GET /api/tasks?status=&priority=&projectId=&prospectId=&parentId=&q=&due=today|overdue|week|none&includeDone=true|false&tag=&recurring=true|false` → `Task[]` (default excludes subtasks unless `parentId` given; sorted by status, position; `tag` is an exact, case-insensitive tag match)
+- `POST /api/tasks` `{ title, description?, status?, priority?, dueDate?, estimateMinutes?, projectId?, prospectId?, parentId?, tags?, recurrence? }` → `Task` (see Round 3 for `recurrence`)
 - `GET /api/tasks/:id` → `Task & { subtasks: Task[] }`
 - `PATCH /api/tasks/:id` (any create field) → `Task` (setting status `done` sets `completedAt`)
 - `DELETE /api/tasks/:id` → `{ ok: true }`
 - `POST /api/tasks/reorder` `{ items: [{ id, status, position }] }` → `{ ok: true }`
+- `POST /api/tasks/bulk` (Round 3) `{ ids: string[1-500], action: 'update'|'delete', patch? }` → `BulkTasksResult`
 
 ### Prospects
 - `GET /api/prospects?stage=&source=&q=` → `Prospect[]` (sorted by stage order, position)
@@ -371,7 +375,7 @@ AiUsage {
 ### AI service behaviour
 - **Memory**: each turn loads `GET /ai/memories`, ranks them (pinned first, then relevance to the last two user messages, category priors; ≤10 memories / ~1.8k chars) and puts them in the system prompt inside `<memory id=… category=…>` fences. Best effort: no memories when the route fails.
 - **Planning**: multi-step requests (heuristic) get a nudge to call `update_plan` first; the tool emits `plan` events.
-- **Tool selection** (`AGENT_TOOL_SELECTION=auto|all`, default `auto`): BM25 over tool names, trigger words and descriptions picks ~10 relevant tools plus a fixed core set, dependencies (e.g. `create_invoice` → `get_unbilled_time`) and tools for the open record; vague follow-ups fall back to all tools. Scripted eval: `python -m app.evals` (45 scenarios; recall 100%, ~17 of 43 tools offered).
+- **Tool selection** (`AGENT_TOOL_SELECTION=auto|all`, default `auto`): BM25 over tool names, trigger words and descriptions picks ~10 relevant tools plus a fixed core set, dependencies (e.g. `create_invoice` → `get_unbilled_time`) and tools for the open record; vague follow-ups fall back to all tools. Scripted eval: `python -m app.evals` (51 scenarios since Round 3; recall 100%, ~18 of 46 tools offered).
 - **Guardrails** (`AGENT_GUARDRAILS`, default on): tool results, passages and memories are scanned for prompt-injection signals, defanged (fake delimiters / chat-template tokens / role lines) and fenced; flagged tool results carry a `securityNote`. Write and confirmation tools may only target UUIDs seen in this run (tool results, the open record, the conversation, memories) — others fail with an error telling the model to look the record up, before any backend call or confirmation.
 - **Titles** (`AGENT_AUTO_TITLE`, default on): on the first turn a cheap provider writes a 3-6 word title concurrently with the answer (heuristic fallback).
 - **Retrieval cache** (`RAG_CACHE_TTL_SECONDS`=180, `RAG_CACHE_SIZE`=512): per user and index version (any re-index or sync change invalidates), keyed by normalised query stems; near-duplicate queries (Jaccard ≥ 0.85 over ≥3 stems) hit too. Degraded (keyword-only) results are never cached. Search results include `cache: 'hit'|'near'|null`.
@@ -381,3 +385,61 @@ AiUsage {
 - Write: `remember { content, category? }` (source `agent`), `forget_memory { memoryId }`
 - Meta (no backend call): `update_plan { steps: { title, status? }[] }` → emits `plan`
 
+
+## Daily productivity (Round 3)
+
+### Entities
+```ts
+TaskRecurrence {
+  freq: 'daily'|'weekly'|'monthly', interval: number /* 1-365: every N days/weeks/months */,
+  weekdays: number[] /* weekly only: ISO 1=Mon … 7=Sun; [] = the due date's weekday */,
+  monthDay: number|null /* monthly only, 1-31; clamped to short months (31st → Feb 28/29 → Mar 31) */,
+  until: string|null /* YYYY-MM-DD, last date an occurrence may fall on */
+}
+// Input: { freq, interval?, weekdays?, monthDay?, until? } — normalised (sorted unique weekdays, monthDay from the due date).
+
+BulkTasksResult { ok: true, updated: number, deleted: number, spawned: number /* next occurrences created */, tasks: Task[] /* updated tasks */ }
+
+CalendarItem {
+  id: '<type>:<entityId>', type: 'task'|'follow_up'|'invoice'|'project', entityId,
+  title: string /* invoices "INV-2026-0004 due", projects "<name> deadline" */, date: 'YYYY-MM-DD' /* user's timezone */,
+  time: 'HH:mm'|null /* follow-ups */, done: boolean, overdue: boolean, subtitle: string|null /* project, prospect or client */,
+  priority: TaskPriority|null, color: string|null /* project colour */, amount: number|null /* invoice amount due */,
+  recurrence: string|null /* task recurrence label */, movable: boolean /* false for paid invoices */,
+  href: string /* app route; tasks use /tasks?task=<id> */
+}
+CalendarView { from, to, today: 'YYYY-MM-DD', items: CalendarItem[] /* date, then open before done, time, title */ }
+
+Notification {
+  id: string /* stable, date-stamped: 'task_overdue:<id>:<dueDate>' (moving the date re-notifies) */,
+  kind: 'task_overdue'|'task_due'|'follow_up_overdue'|'follow_up_due'|'invoice_overdue'|'timer_running'|'project_due',
+  severity: 'danger'|'warning'|'info', title, body, at: ISO, href: string,
+  entity: { type: 'task'|'follow_up'|'invoice'|'time_entry'|'project', id }, read: boolean
+}
+NotificationFeed { generatedAt: ISO, unread: number, items: Notification[] /* unread first; severity, then newest; max 60 */ }
+
+SavedView { id, scope: 'tasks'|'prospects', name: string /* 1-60, unique per scope (case-insensitive) */, filters: Record<string,string>, position, createdAt, updatedAt }
+// filter keys — tasks: q, priority, projectId, prospectId, due, tag, recurring, view, done · prospects: q, source, view
+```
+
+### Recurring tasks
+- `recurrence` on create/update (`null` clears it). Subtasks can't repeat (`400`); `until` before the due date is `400`.
+- When a repeating task becomes `done` (PATCH, bulk or board reorder), the next occurrence is created in the same transaction: same title, description, priority, estimate, project/prospect, tags and rule, subtasks copied as `todo`, due on the next date after the completed due date that is **after today** (missed occurrences are skipped, so finishing a daily task a week late creates one task, not seven). No occurrence after `until`. The completed task's `nextOccurrence` points at it.
+- Un-completing (done → anything else) deletes that next occurrence if it is untouched (still `todo`, never edited, no time tracked, untouched subtasks); otherwise it stays.
+
+### Routes
+- `POST /api/tasks/bulk`: one transaction, all ids must be the user's (`404` otherwise). `update` applies `patch` `{ status?, priority?, dueDate?, projectId?, prospectId?, tags?, addTags? }` (`400` when empty; status changes spawn next occurrences); `delete` removes the tasks and their subtasks (time entries are unlinked).
+- `GET /api/calendar?from=&to=&types=task,follow_up,invoice,project` → `CalendarView` (range ≤ 92 days, `to ≥ from`; `400` otherwise).
+- `POST /api/calendar/reschedule` `{ type, id, date }` → `CalendarItem`: tasks/projects/invoices get the new due date, follow-ups keep their local time of day; paid invoices `409`.
+- `GET /api/notifications` → `NotificationFeed`, computed live from overdue/due-today tasks, follow-ups due today or overdue, overdue invoices, timers running ≥ 4 h and project deadlines within 3 days.
+- `POST /api/notifications/read` `{ ids?: string[] } | { all: true }` → `NotificationFeed` (`400` if neither; unknown ids ignored; read marks older than 30 days are pruned). `POST /api/notifications/unread` `{ ids }` → `NotificationFeed`.
+- `GET /api/views?scope=` → `SavedView[]` (position order) · `POST /api/views` `{ scope, name, filters }` → `201 SavedView` (`400` unknown filter keys, `409` duplicate name, max 30 per scope) · `PATCH /api/views/:id` `{ name?, filters?, position? }` · `DELETE /api/views/:id` → `{ ok: true }`.
+
+### Agent tools (AI service)
+- Read: `get_agenda { from?, to?, types? }` (default today … +6 days, ≤ 92 days; grouped by day), `get_notifications { unreadOnly? }`.
+- Write: `reschedule_item { type, id, date }` (calls `/calendar/reschedule`).
+- `create_task` / `update_task` accept `recurrence` (`null` stops repeating); `complete_task` reports the next due date; `bulk_update_tasks` is now one atomic `POST /tasks/bulk` call (all or nothing) and reports how many repeating tasks were rescheduled.
+
+### Frontend behaviour
+- `?task=<id>` on any page opens the task drawer (used by notifications, calendar items and shared links).
+- Deletes of tasks, follow-ups and time entries are undoable: the rows hide at once, the API call runs after a 5 s Undo toast (flushed with `keepalive` on page exit).
