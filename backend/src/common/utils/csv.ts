@@ -22,6 +22,21 @@ export function detectDelimiter(text: string): ',' | ';' | '\t' {
   return counts[';'] > counts[','] ? ';' : ',';
 }
 
+/** Thrown for a file that cannot be read as CSV (`line` is 1-based, counting the header). */
+export class CsvSyntaxError extends Error {
+  constructor(
+    message: string,
+    readonly line: number,
+  ) {
+    super(message);
+    this.name = 'CsvSyntaxError';
+  }
+}
+
+/**
+ * Throws `CsvSyntaxError` when a quoted field is never closed: the rest of the file would
+ * otherwise be read as one cell, silently swallowing every row after it.
+ */
 export function parseCsv(input: string, delimiter?: string): string[][] {
   const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   const delim = delimiter ?? detectDelimiter(text);
@@ -30,6 +45,8 @@ export function parseCsv(input: string, delimiter?: string): string[][] {
   let field = '';
   let inQuotes = false;
   let quoted = false;
+  let line = 1;
+  let quoteLine = 1;
   const endField = () => {
     row.push(quoted ? field : field.trim());
     field = '';
@@ -42,6 +59,7 @@ export function parseCsv(input: string, delimiter?: string): string[][] {
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (ch === '\n' || (ch === '\r' && text[i + 1] !== '\n')) line++;
     if (inQuotes) {
       if (ch === '"') {
         if (text[i + 1] === '"') {
@@ -54,14 +72,19 @@ export function parseCsv(input: string, delimiter?: string): string[][] {
     if (ch === '"' && field.trim() === '') {
       inQuotes = true;
       quoted = true;
+      quoteLine = line;
       field = '';
     } else if (ch === delim) endField();
     else if (ch === '\n') endRow();
     else if (ch === '\r') {
-      if (text[i + 1] === '\n') i++;
+      if (text[i + 1] === '\n') {
+        i++;
+        line++;
+      }
       endRow();
     } else field += ch;
   }
+  if (inQuotes) throw new CsvSyntaxError(`Line ${quoteLine} opens a quoted value (") that is never closed, so the rest of the file can't be read. Close the quote or remove it.`, quoteLine);
   if (field !== '' || row.length) endRow();
   return rows;
 }

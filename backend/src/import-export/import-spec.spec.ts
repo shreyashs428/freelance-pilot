@@ -1,4 +1,4 @@
-import { buildRow, headerKey, parseDateCell, parseMoney, suggestMapping, unescapeCell } from './import-spec';
+import { buildRow, headerKey, parseDateCell, parseMinutes, parseMoney, suggestMapping, unescapeCell } from './import-spec';
 
 describe('import spec', () => {
   it('maps exported headers and common CRM synonyms', () => {
@@ -85,5 +85,28 @@ describe('import spec', () => {
     expect(r.data).toEqual({ title: '=1+1 budget check', status: 'in_progress' });
     expect(r.refs).toEqual({ project: 'Greenleaf' });
     expect(unescapeCell("'hello")).toBe("'hello");
+  });
+});
+
+describe('units in number cells (Round 13)', () => {
+  it('reads durations as minutes', () => {
+    expect(parseMinutes('45')).toBe(45);
+    expect(parseMinutes('2h')).toBe(120);
+    expect(parseMinutes('1h 30m')).toBe(90);
+    expect(parseMinutes('1h30')).toBe(90);
+    expect(parseMinutes('1:30')).toBe(90);
+    expect(parseMinutes('1.5 hours')).toBe(90);
+    expect(parseMinutes('1,5 h')).toBe(90);
+    expect(parseMinutes('90 min')).toBe(90);
+    expect(parseMinutes('2 hrs and 15 mins')).toBe(135);
+    expect(parseMinutes('soon')).toBe(null);
+    expect(parseMinutes('3 days')).toBe(null);
+  });
+
+  it('reads k and M suffixes on money', () => {
+    expect(parseMoney('5k')).toBe(5000);
+    expect(parseMoney('$1.2M')).toBe(1_200_000);
+    expect(parseMoney('€ 2,5K')).toBe(2500);
+    expect(parseMoney('12 kg')).toBe(12);
   });
 });

@@ -1,8 +1,12 @@
 import { BadRequestException, INestApplication, ValidationError, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { json } from 'express';
 import helmet from 'helmet';
 import { AppConfig } from './config/app-config';
+
+/** Body limit of `POST /api/import/*` (950,000 characters of CSV, at up to ~4 bytes each as JSON). */
+export const IMPORT_BODY_LIMIT = '4mb';
 
 function flatten(errors: ValidationError[], prefix = ''): string[] {
   return errors.flatMap((e) => {
@@ -19,6 +23,11 @@ export function configureApp(app: INestApplication): INestApplication {
   express.disable('x-powered-by');
   // 'loopback' by default; behind a reverse proxy in another container use e.g. TRUST_PROXY=uniquelocal.
   express.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy);
+  // CSV import sends up to 950,000 characters as JSON text: non-ASCII letters take 2-3 bytes in
+  // UTF-8 and quotes/line breaks are escaped, so a file within the documented limit can be well
+  // over 1 MB on the wire. The import routes get their own, larger parser (registered first, so the
+  // global one below skips bodies it has already read); the services still check the 950k limit.
+  express.use('/api/import', json({ limit: IMPORT_BODY_LIMIT }));
   // Knowledge documents can be up to 200k characters.
   express.useBodyParser('json', { limit: '1mb' });
   express.useBodyParser('urlencoded', { extended: true, limit: '1mb' });

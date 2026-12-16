@@ -5,7 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AiCoreModule } from './ai/ai-core.module';
 import { AiModule } from './ai/ai.module';
 import { AuthModule } from './auth/auth.module';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { AllExceptionsFilter, tooManyRequestsMessage } from './common/filters/all-exceptions.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RagSyncInterceptor } from './common/interceptors/rag-sync.interceptor';
 import { AppConfig } from './config/app-config';
@@ -43,7 +43,11 @@ import { ViewsModule } from './views/views.module';
     }),
     ThrottlerModule.forRootAsync({
       inject: [AppConfig],
-      useFactory: (config: AppConfig) => [{ name: 'default', ttl: 60_000, limit: config.rateLimit }],
+      useFactory: (config: AppConfig) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: config.rateLimit }],
+        // The library's default message is "ThrottlerException: Too Many Requests" (a class name).
+        errorMessage: (_ctx: unknown, d: { timeToBlockExpire: number }) => tooManyRequestsMessage(d.timeToBlockExpire),
+      }),
     }),
     AiCoreModule,
     UsersModule,

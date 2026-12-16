@@ -4,7 +4,7 @@ import { IsIn, IsObject, IsOptional, IsString, Length, MaxLength } from 'class-v
 export const DUPLICATE_MODES = ['skip', 'update', 'create'] as const;
 export type DuplicateMode = (typeof DUPLICATE_MODES)[number];
 
-/** CSV text is sent as JSON (the global body limit is 1 MB). */
+/** CSV text is sent as JSON (the import routes accept bodies up to 4 MB; see app.setup.ts). */
 export const MAX_CSV_CHARS = 950_000;
 export const MAX_IMPORT_ROWS = 2000;
 

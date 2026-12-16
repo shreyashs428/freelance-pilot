@@ -16,6 +16,7 @@ import { TasksService, type TaskView } from '../tasks/tasks.service';
 import { entryMinutes } from '../time-entries/time-math';
 import { TimeEntry } from '../time-entries/time-entry.entity';
 import type { User } from '../users/user.entity';
+import { relinkViewFilters } from '../views/view-links';
 import { Project } from './project.entity';
 import { CreateProjectDto, ProjectQueryDto, UpdateProjectDto } from './projects.dto';
 
@@ -185,6 +186,7 @@ export class ProjectsService {
       await m.update(KnowledgeDoc, { userId: user.id, projectId: p.id }, { projectId: null, updatedAt: now });
       await m.update(TimeEntry, { userId: user.id, projectId: p.id }, { projectId: null });
       await m.update(Invoice, { userId: user.id, projectId: p.id }, { projectId: null });
+      await relinkViewFilters(m, user.id, 'projectId', p.id, null);
       await m.delete(Project, { userId: user.id, id: p.id });
       await addTombstones(m, user.id, 'project', [p.id]);
     });

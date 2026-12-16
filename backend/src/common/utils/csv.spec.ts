@@ -1,4 +1,4 @@
-import { csvCell, detectDelimiter, parseCsv, toCsv } from './csv';
+import { csvCell, CsvSyntaxError, detectDelimiter, parseCsv, toCsv } from './csv';
 
 describe('csv', () => {
   it('parses quotes, escaped quotes, embedded newlines, CRLF and a BOM', () => {
@@ -35,5 +35,27 @@ describe('csv', () => {
   it('round-trips through toCsv → parseCsv', () => {
     const rows = [['Name', 'Notes'], ['Chen, Sarah', 'line 1\nline "2"'], ['Plain', '']];
     expect(parseCsv(toCsv(rows))).toEqual([['Name', 'Notes'], ['Chen, Sarah', 'line 1\nline "2"'], ['Plain', '']]);
+  });
+});
+
+describe('parseCsv with an unclosed quote (Round 13)', () => {
+  it('throws a CsvSyntaxError naming the line the quote opened on (CRLF, LF and CR line ends)', () => {
+    for (const nl of ['\r\n', '\n', '\r']) {
+      const text = ['Name,Company', 'Grace,Navy', '"Ada, Byron,Engines', 'Alan,Bletchley', ''].join(nl);
+      let err: unknown;
+      try {
+        parseCsv(text);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(CsvSyntaxError);
+      expect((err as CsvSyntaxError).line).toBe(3);
+      expect((err as Error).message).toMatch(/^Line 3 opens a quoted value/);
+    }
+  });
+
+  it('counts lines inside closed multi-line quotes, and still parses well-formed files', () => {
+    expect(() => parseCsv('a,b\n"one\ntwo",x\n"open')).toThrow(/^Line 4 /);
+    expect(parseCsv('a,b\n"one\r\ntwo",x\n')).toEqual([['a', 'b'], ['one\r\ntwo', 'x']]);
   });
 });

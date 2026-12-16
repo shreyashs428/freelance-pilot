@@ -3,6 +3,7 @@ import { DbService } from '../common/database/db.service';
 import { findOwned } from '../common/database/owned';
 import type { OkResponse } from '../common/types';
 import { likePattern } from '../common/utils/text';
+import { UNICODE_LOWER } from '../database/sql-functions';
 import type { User } from '../users/user.entity';
 import { AgentMemory, type MemoryCategory, type MemorySource } from './agent-memory.entity';
 import { CreateMemoryDto, MemoryQueryDto, UpdateMemoryDto } from './memory.dto';
@@ -40,7 +41,7 @@ export class MemoryService {
   async list(user: User, q: MemoryQueryDto = {}): Promise<MemoryView[]> {
     const qb = this.db.manager.createQueryBuilder(AgentMemory, 'm').where('m.userId = :userId', { userId: user.id });
     if (q.category) qb.andWhere('m.category = :category', { category: q.category });
-    if (q.q?.trim()) qb.andWhere("m.content LIKE :q ESCAPE '\\'", { q: likePattern(q.q.trim()) });
+    if (q.q?.trim()) qb.andWhere(`${UNICODE_LOWER}(m.content) LIKE :q ESCAPE '\\'`, { q: likePattern(q.q.trim()) });
     const rows = await qb.orderBy('m.pinned', 'DESC').addOrderBy('m.updatedAt', 'DESC').addOrderBy('m.createdAt', 'DESC').getMany();
     return rows.map(MemoryService.toView);
   }

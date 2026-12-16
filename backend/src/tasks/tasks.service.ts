@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, IsNull, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { DbService } from '../common/database/db.service';
+import { UNICODE_LOWER } from '../database/sql-functions';
 import { assertAllOwned, findOwned } from '../common/database/owned';
 import { TASK_STATUSES, type TaskStatus } from '../common/enums';
 import type { OkResponse } from '../common/types';
@@ -153,7 +154,7 @@ export class TasksService {
     }
     if (q.recurring === true) qb.andWhere('t.recurrence IS NOT NULL');
     else if (q.recurring === false) qb.andWhere('t.recurrence IS NULL');
-    if (q.tag?.trim()) qb.andWhere(`LOWER(t.tags) LIKE :tag ESCAPE '\\'`, { tag: likePattern(JSON.stringify(q.tag.trim())) });
+    if (q.tag?.trim()) qb.andWhere(`${UNICODE_LOWER}(t.tags) LIKE :tag ESCAPE '\\'`, { tag: likePattern(JSON.stringify(q.tag.trim())) });
     whereContains(qb, ['t.title', 't.description'], q.q);
     qb.orderBy(TASK_STATUS_ORDER, 'ASC').addOrderBy('t.position', 'ASC').addOrderBy('t.createdAt', 'ASC');
     return this.present(user.id, await qb.getMany());
@@ -263,7 +264,12 @@ export class TasksService {
     if (dto.priority !== undefined) task.priority = dto.priority;
     if (dto.dueDate !== undefined) task.dueDate = dto.dueDate;
     if (dto.estimateMinutes !== undefined) task.estimateMinutes = dto.estimateMinutes;
-    if (dto.projectId !== undefined) task.projectId = dto.projectId;
+    if (dto.projectId !== undefined && dto.projectId !== task.projectId) {
+      task.projectId = dto.projectId;
+      // Time already logged on the task with no project of its own now counts for the project on
+      // every screen (project card, budget, unbilled time), not only where it is resolved via the task.
+      if (dto.projectId) await m.update(TimeEntry, { userId: user.id, taskId: task.id, projectId: IsNull() }, { projectId: dto.projectId });
+    }
     if (dto.prospectId !== undefined) task.prospectId = dto.prospectId;
     if (dto.tags !== undefined) task.tags = normalizeTags(dto.tags);
     if (dto.addTags?.length) task.tags = normalizeTags([...(task.tags ?? []), ...dto.addTags]);
@@ -398,6 +404,10 @@ export class TasksService {
   private async deleteMany(m: EntityManager, userId: string, ids: string[]): Promise<number> {
     const subs = await m.find(Task, { select: { id: true }, where: { userId, parentId: In(ids) } });
     const all = [...new Set([...ids, ...subs.map((s) => s.id)])];
+    // Time that took its project from the task keeps that project once the task is gone (it would
+    // otherwise drop out of the project and be billed at the default rate).
+    const withProject = await m.find(Task, { select: { id: true, projectId: true }, where: { userId, id: In(all), projectId: Not(IsNull()) } });
+    for (const t of withProject) await m.update(TimeEntry, { userId, taskId: t.id, projectId: IsNull() }, { projectId: t.projectId });
     await m.update(TimeEntry, { userId, taskId: In(all) }, { taskId: null });
     await m.update(Task, { userId, nextOccurrenceId: In(all) }, { nextOccurrenceId: null });
     const childIds = all.filter((id) => !ids.includes(id));

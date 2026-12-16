@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
 import { EntityManager, IsNull } from 'typeorm';
 import { DbService } from '../common/database/db.service';
-import { parseCsv, toCsv, type CsvCell } from '../common/utils/csv';
+import { CsvSyntaxError, parseCsv, toCsv, type CsvCell } from '../common/utils/csv';
 import { normalizeTags } from '../common/utils/text';
 import { localDate, safeTimezone } from '../common/utils/time';
 import { Project } from '../projects/project.entity';
@@ -129,7 +129,13 @@ export class ImportExportService {
   // ------------------------------------------------------------------ import
 
   private parse(csv: string): { headers: string[]; data: string[][] } {
-    const rows = parseCsv(csv);
+    let rows: string[][];
+    try {
+      rows = parseCsv(csv);
+    } catch (err) {
+      if (err instanceof CsvSyntaxError) throw new BadRequestException(err.message);
+      throw err;
+    }
     if (rows.length < 2) throw new BadRequestException('The file needs a header row and at least one data row');
     const headers = rows[0].map((h, i) => h.trim() || `Column ${i + 1}`);
     if (new Set(headers).size !== headers.length) throw new BadRequestException('Column headers must be unique');
@@ -177,6 +183,8 @@ export class ImportExportService {
         : [`t:${normalizeName(String(d.title ?? ''))}|${(d.dueDate as string) ?? ''}`];
 
     const seenInFile = new Map<string, number>();
+    // Existing records already matched by an earlier row (id → row): one record is never updated twice.
+    const claimed = new Map<string, number>();
     const rows: Analysed['rows'] = [];
     for (let i = 0; i < data.length; i++) {
       const built = buildRow(entity, headers, data[i], mapping, tz);
@@ -196,11 +204,16 @@ export class ImportExportService {
       if (status === 'new') {
         // A repeat of an earlier row wins over a match in the database, so one record is never
         // updated twice by the same file.
+        // A row can match the record an earlier row matched through another key (the earlier row
+        // by email, this one by name and company): it then repeats that earlier row.
         const keys = keysOf(built.data);
-        const earlier = keys.map((k) => seenInFile.get(k)).find((r) => r !== undefined);
         const hit = keys.map((k) => existing.get(k)).find(Boolean);
+        const earlier = keys.map((k) => seenInFile.get(k)).find((r) => r !== undefined) ?? (hit ? claimed.get(hit.id) : undefined);
         if (earlier !== undefined) duplicateOf = { id: null, label: `Row ${earlier} of this file`, row: earlier };
-        else if (hit) duplicateOf = { id: hit.id, label: hit.label, row: null };
+        else if (hit) {
+          duplicateOf = { id: hit.id, label: hit.label, row: null };
+          claimed.set(hit.id, row);
+        }
         if (duplicateOf) status = 'duplicate';
         for (const key of keysOf(built.data)) if (!seenInFile.has(key)) seenInFile.set(key, row);
       }

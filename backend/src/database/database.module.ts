@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppConfig } from '../config/app-config';
 import { DbService } from '../common/database/db.service';
 import { ENTITIES } from './entities';
+import { registerSqlFunctions, type SqliteHandle } from './sql-functions';
 
 @Global()
 @Module({
@@ -21,9 +22,10 @@ import { ENTITIES } from './entities';
           // Schema is derived from the entities. Fine for a single-user local app; use migrations for multi-instance deploys.
           synchronize: true,
           enableWAL: !inMemory,
-          prepareDatabase: (db: { pragma: (sql: string) => unknown }) => {
+          prepareDatabase: (db: SqliteHandle) => {
             db.pragma('foreign_keys = ON');
             db.pragma('busy_timeout = 5000');
+            registerSqlFunctions(db);
           },
           logging: false,
         };

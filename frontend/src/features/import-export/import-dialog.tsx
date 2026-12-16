@@ -6,9 +6,10 @@ import { ease } from '@/components/motion'
 import { errorMessage } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { ImportDuplicateMode, ImportEntity, ImportPreview, ImportResult, ImportRowStatus } from '@/types'
+import { readTextFile } from './decode'
 import { countOf, ENTITY_LABEL, useImportCommit, useImportPreview } from './hooks'
 
-/** Mirrors the backend limit (CSV travels as JSON under the 1 MB body cap). */
+/** Mirrors the backend limit (characters of CSV text; the import routes accept bodies up to 4 MB). */
 export const MAX_CSV_CHARS = 950_000
 
 type Step = 'upload' | 'map' | 'review' | 'done'
@@ -127,7 +128,13 @@ export function ImportDialog({ entity, open, onClose }: { entity: ImportEntity; 
   const readFile = async (file: File | undefined) => {
     if (!file) return
     if (!/\.(csv|tsv|txt)$/i.test(file.name)) return setError('Choose a .csv, .tsv or .txt file.')
-    analyse(await file.text(), file.name)
+    let text: string
+    try {
+      text = await readTextFile(file)
+    } catch {
+      return setError('Couldn’t read that file.')
+    }
+    analyse(text, file.name)
   }
 
   const missingRequired = useMemo(() => (preview?.fields ?? []).filter((f) => f.required && !mapping[f.key]), [preview, mapping])

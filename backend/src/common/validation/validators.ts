@@ -11,7 +11,7 @@ import {
   ValidationOptions,
 } from 'class-validator';
 import { isDateString, isTimestampString, isValidTimezone } from '../utils/time';
-import { parseBoolean } from '../utils/text';
+import { MAX_TAGS, parseBoolean } from '../utils/text';
 
 /** Optional, but when present must not be null (for non-nullable columns in PATCH bodies). */
 export function IsOptionalNotNull(): PropertyDecorator {
@@ -72,7 +72,7 @@ export function IsTags(): PropertyDecorator {
   return applyDecorators(
     IsOptional(),
     IsArray(),
-    ArrayMaxSize(20),
+    ArrayMaxSize(MAX_TAGS),
     IsString({ each: true }),
     Length(1, 40, { each: true }),
     Transform(({ value }) => (Array.isArray(value) ? value.map((t) => (typeof t === 'string' ? t.trim() : t)) : value)),

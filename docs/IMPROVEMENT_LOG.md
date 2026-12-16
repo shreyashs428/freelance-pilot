@@ -443,3 +443,40 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 426 passed (unchanged).
 - Frontend: 250 passed (42 files; was 222), new `forms-round12.test.tsx` (26: drawer saves on Escape and the close button without blur and only once, refused and emptied values, estimates in the dialog, prospect stage change/emptied/fractional probability, settings cards keep edits, manual time dialog reset, document preview error, template errors, double Enter / Ctrl+Enter, IME Enter and Escape, current Escape handler, `aria-required`, project date error placement, invoice discount and email, Enter records a payment) and `kanban-drop.test.tsx` (2: the dropped card stays in its new column until the items change, rollback and timeout). 24 of the 28 new tests fail on the previous commit (the others are a no-double-save guard, the timeout fallback and two pure helpers).
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; was 44) clean; smoke run of backend + AI service with the demo user: a lead moved to Won without `probability` got 100 (resending the old value, as the dialog used to, keeps it), `estimateMinutes: 7.5`, `probability: 33.5` and `discount: -50` answer `400` as the web app now checks first, a task PATCH with estimate 90 and a description saved, dashboard 200, AI health 200.
+
+## Round 13: Bug fixes 8/10 – backend robustness: imports, limits, cascades and error shapes
+
+### Found
+- Backend import body limit: the import routes shared the global 1 MB JSON limit, so a CSV within the documented 950,000 characters failed with `413 "request entity too large"` once it held accented text (a 937,509-character file was 1.85 MB as JSON).
+- Backend CSV parser: a quoted value that was never closed swallowed every following line into one cell, so a 3-row file imported as 1 row with a garbled name and no error.
+- Backend import "update" mode: two rows matching the same existing record (one by email, one by name + company) both updated it (`updated: 2`); the second row overwrote the first, changing the email.
+- Backend tags: bulk `addTags`, prospect merge and import update combined tag lists without the 20-tag limit, leaving records with 22+ tags that `PATCH` then refused (`tags must contain no more than 20 elements`), so the record could not be saved from the web app.
+- Backend error filter: Nest 12's Express adapter wraps body-parser errors in an `HttpException`, so the documented `Malformed JSON body` mapping never ran; malformed and `null` bodies returned the parser's text ("Expected property name or '}' in JSON at position 1…"), large bodies "request entity too large", and the rate limiter "ThrottlerException: Too Many Requests".
+- Backend search: SQLite's `LOWER()`/`LIKE` fold ASCII only, so `q=émilie` or `q=Ölberg` found nothing on lists, `/api/search` and memories, and `tag=Ürgent` missed `ürgent`.
+- Backend time entries: time logged on a task before it had a project stayed without a project after the task joined one (project card and `/invoices/unbilled` showed 0 while the timesheet billed 120 min at the project rate), and deleting the task left those entries with no project at the default rate.
+- Backend saved views: views filtered on a prospect or project kept pointing at it after a merge or delete, so they silently showed an empty list.
+- Backend import number cells: task estimates read only digits ("2h" became 2 minutes, "1h 30m" 130) and money ignored `k`/`M` ("5k" became 5).
+- Frontend import dialog (Windows): `file.text()` decodes UTF-8 only, so CSVs saved by Excel on Windows (Windows-1252) or as "Unicode Text" (UTF-16) imported with `�` in every accented name.
+- Backend knowledge upload (Windows): Windows-1252 and UTF-16 text files were rejected as "not UTF-8 text".
+
+### Fixed
+- `app.setup.ts`: `/api/import` gets its own JSON parser with a 4 MB limit (`IMPORT_BODY_LIMIT`), registered before the global 1 MB one.
+- `parseCsv` tracks line numbers and throws `CsvSyntaxError` for an unclosed quote; the import service turns it into `400 "Line N opens a quoted value…"`.
+- Import `analyse` remembers which existing record each row matched (`claimed`); a later row matching the same record is a duplicate of that earlier row.
+- `normalizeTags` keeps at most `MAX_TAGS` (20, earlier tags first); `IsTags` uses the same constant, so every combined list is valid input.
+- `AllExceptionsFilter` maps body-parser errors found on `exception.cause` (`Malformed JSON body`, `Request body is too large`); the throttler gets an `errorMessage` (`tooManyRequestsMessage`: "Too many requests. Try again in N seconds.").
+- New `database/sql-functions.ts` registers a deterministic `fp_lower()` (JavaScript `toLowerCase`) on the SQLite connection; `whereContains`, the task tag filter and memory search use it.
+- `TasksService`: giving a task a project also sets it on the task's entries that have none; deleting tasks copies each task's project onto its project-less entries before unlinking them.
+- New `views/view-links.ts` (`relinkViewFilters`): prospect merge relinks `prospectId` filters to the target; deleting a prospect or project drops that filter key.
+- `import-spec`: new `parseMinutes` (bare minutes, `H:MM`, `1h30`, `2h`, `1h 30m`, `90 min`, `1.5 hours`; anything else stays a warning) for `estimateMinutes`; `parseMoney` reads `k`/`M` suffixes.
+- Frontend: new `features/import-export/decode.ts` (`decodeTextBytes`/`readTextFile`: UTF-16 by byte-order mark, strict UTF-8, else Windows-1252), used by the import dialog.
+- `decodeTextUpload`: UTF-16 by byte-order mark, strict UTF-8, else Windows-1252 unless the bytes look binary (NUL bytes or more than 1% control bytes).
+- Contract: upload and import lines updated, plus a Round 13 section (body limits, error messages, unclosed quotes, one update per record, units, tag cap, Unicode search, saved views, time-entry projects, encodings).
+
+### Tests
+- Backend unit: 145 passed (22 suites; was 135): unclosed quote with line numbers on CRLF/LF/CR, `parseMinutes` and `k`/`M` money, the tag cap, Windows-1252/UTF-16 upload decoding, wrapped body-parser errors and the rate-limit wording.
+- Backend e2e: 194 passed (21 suites; was 181), new `robustness.e2e-spec.ts` (13: a 930k-character accented import, unclosed quote, one update per record, units, tag cap via bulk/merge/import, malformed/null/oversized bodies, Unicode search across lists, search, tags and memories, saved views after merge and delete, time-entry projects after linking and deleting tasks, Windows encodings on upload, 429 message). All 13 fail on the previous commit, as do the 10 new unit tests.
+- AI service: 426 passed (unchanged; no AI-service change).
+- Frontend: 254 passed (43 files; was 250), new `import-round13.test.tsx` (4: Windows-1252, UTF-16 and UTF-8 decoding, and the import wizard showing "Jürgen Müller" from a Windows-1252 file, which fails on the previous commit).
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; unchanged) clean; smoke run of backend + AI service on a fresh database with the demo user: malformed JSON → `400 "Malformed JSON body"`, unclosed quote → `400` naming line 2, a 930k-character accented CSV previewed, `q=émilie` found "Émilie Dubois", estimates `1h 30m`/`2h` → 90/120, a Windows-1252 upload read as "Café € 5", tasks/projects/invoices/views 200, AI status 200.
+- Not fixed: an export → re-import round trip sets "Completed at" to the import time and does not import "Repeats" (left for a later round).

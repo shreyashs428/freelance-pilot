@@ -41,13 +41,30 @@ export interface UploadedFileLike {
 export const UPLOAD_EXTENSIONS = ['.txt', '.md', '.markdown', '.csv', '.json'];
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
-/** Decodes an upload as strict UTF-8 text (BOM stripped); rejects binary content. */
+/** Share of control bytes (other than tab, line breaks and form feed) above which a file is binary. */
+const CONTROL_BYTE_LIMIT = 0.01;
+
+/**
+ * Decodes an uploaded text file: UTF-8 (BOM stripped), UTF-16 with a byte-order mark (Notepad's
+ * "Unicode", Excel's "Unicode Text"), and otherwise Windows-1252, which is what Notepad and Excel
+ * write as "ANSI" on Windows (a strict UTF-8 decoder refused those files outright). Binary content
+ * is rejected.
+ */
 export function decodeTextUpload(buffer: Buffer): string {
+  const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-  } catch {
-    throw new BadRequestException('The file must be UTF-8 encoded text');
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) text = new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) text = new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  else {
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      if (bytes.includes(0)) throw new BadRequestException('The file looks binary; upload a text file');
+      let control = 0;
+      for (const b of bytes) if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d && b !== 0x0c) control++;
+      if (control > bytes.length * CONTROL_BYTE_LIMIT) throw new BadRequestException('The file must be text (UTF-8, UTF-16 or Windows-1252)');
+      text = new TextDecoder('windows-1252').decode(bytes);
+    }
   }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (text.includes('\u0000')) throw new BadRequestException('The file looks binary; upload a text file');

@@ -11,7 +11,7 @@ import { isDateString, localDate } from '../common/utils/time';
 export const IMPORT_ENTITIES = ['prospects', 'tasks'] as const;
 export type ImportEntity = (typeof IMPORT_ENTITIES)[number];
 
-export type FieldKind = 'text' | 'longtext' | 'email' | 'money' | 'percent' | 'int' | 'date' | 'enum' | 'tags' | 'ref';
+export type FieldKind = 'text' | 'longtext' | 'email' | 'money' | 'percent' | 'minutes' | 'date' | 'enum' | 'tags' | 'ref';
 
 export interface FieldSpec {
   key: string;
@@ -74,7 +74,7 @@ export const TASK_FIELDS: FieldSpec[] = [
     aliases: { normal: 'medium', med: 'medium', p1: 'urgent', p2: 'high', p3: 'medium', p4: 'low', critical: 'urgent', highest: 'urgent', lowest: 'low' },
   },
   { key: 'dueDate', label: 'Due date', kind: 'date', synonyms: ['due date', 'due', 'deadline', 'due on', 'date'] },
-  { key: 'estimateMinutes', label: 'Estimate (min)', kind: 'int', synonyms: ['estimate min', 'estimate', 'estimate minutes', 'minutes', 'effort', 'estimated minutes'] },
+  { key: 'estimateMinutes', label: 'Estimate (min)', kind: 'minutes', synonyms: ['estimate min', 'estimate', 'estimate minutes', 'minutes', 'effort', 'estimated minutes'] },
   { key: 'project', label: 'Project', kind: 'ref', synonyms: ['project', 'project name'] },
   { key: 'prospect', label: 'Prospect', kind: 'ref', synonyms: ['prospect', 'client', 'customer', 'account'] },
   { key: 'tags', label: 'Tags', kind: 'tags', synonyms: ['tags', 'labels', 'tag'] },
@@ -124,10 +124,13 @@ export function unescapeCell(v: string): string {
 
 /**
  * "$18,000.50", "18.000,50 €", "1.200.000", "1 200" → number; accounting brackets "(1,500)" are
- * negative; null when unparseable.
+ * negative; "5k" / "1.2M" are thousands / millions; null when unparseable.
  */
 export function parseMoney(raw: string): number | null {
   const bracketed = /^\s*\(.*\)\s*$/.test(raw);
+  // A k/M suffix right after the number ("$5k", "1,2 M €"), not the start of a word ("500 MXN").
+  const suffix = /\d\s*([km])(?![a-z])/i.exec(raw);
+  const factor = !suffix ? 1 : suffix[1].toLowerCase() === 'k' ? 1_000 : 1_000_000;
   let s = raw.replace(/[^\d,.\-]/g, '');
   if (!s || s === '-') return null;
   const lastComma = s.lastIndexOf(',');
@@ -142,9 +145,37 @@ export function parseMoney(raw: string): number | null {
     // "1,200" (thousands) vs "12,5" (decimal): a group of exactly three digits after the comma means thousands.
     s = /,\d{3}$/.test(s) && !/,\d{3},?\d{1,2}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   }
-  const n = s ? Number(s) : NaN;
-  if (!Number.isFinite(n)) return null;
+  const parsed = s ? Number(s) : NaN;
+  if (!Number.isFinite(parsed)) return null;
+  const n = factor === 1 ? parsed : Math.round(parsed * factor * 100) / 100;
   return bracketed ? -Math.abs(n) : n;
+}
+
+const DURATION_PART = /(\d+(?:[.,]\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m)(?![a-z])/gi;
+
+/**
+ * An estimate in minutes: a bare number is minutes ("90"); "1:30" is hours and minutes; units
+ * may be given ("2h", "1.5 hours", "1h 30m", "45 min"). Null when unreadable, so a duration in
+ * hours is never imported as that many minutes.
+ */
+export function parseMinutes(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (/^[\d\s.,]+$/.test(s)) return parseMoney(s);
+  const clock = /^(\d{1,4}):([0-5]\d)$/.exec(s);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+  // "1h30" / "1 h 30": minutes written after the hours without their own unit.
+  const hoursThenMinutes = /^(\d{1,4})\s*h\s*([0-5]?\d)$/.exec(s);
+  if (hoursThenMinutes) return Number(hoursThenMinutes[1]) * 60 + Number(hoursThenMinutes[2]);
+  let total = 0;
+  let found = false;
+  const rest = s.replace(DURATION_PART, (_m, num: string, unit: string) => {
+    found = true;
+    total += Number(num.replace(',', '.')) * (unit.startsWith('h') ? 60 : 1);
+    return ' ';
+  });
+  if (!found || rest.replace(/\band\b/g, '').replace(/[\s,+]/g, '') !== '') return null;
+  return total;
 }
 
 const ZONED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})$/i;
@@ -216,9 +247,9 @@ export function buildRow(entity: ImportEntity, headers: string[], cells: string[
         out.data[f.key] = raw.toLowerCase();
         break;
       case 'money':
-      case 'int':
+      case 'minutes':
       case 'percent': {
-        const n = parseMoney(raw.replace('%', ''));
+        const n = f.kind === 'minutes' ? parseMinutes(raw) : parseMoney(raw.replace('%', ''));
         if (n === null) out.warnings.push(`${f.label} “${raw}” is not a number; left empty`);
         else if (n < 0) out.warnings.push(`${f.label} “${raw}” is negative; left empty`);
         else if (f.kind === 'money') out.data[f.key] = Math.round(n * 100) / 100;

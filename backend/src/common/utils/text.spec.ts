@@ -1,4 +1,4 @@
-import { cleanText, excerpt, likePattern, normalizeTags, parseBoolean, round2, titleFrom, wordCount } from './text';
+import { cleanText, excerpt, likePattern, MAX_TAGS, normalizeTags, parseBoolean, round2, titleFrom, wordCount } from './text';
 import { orderCase } from './sql';
 
 describe('text utilities', () => {
@@ -56,5 +56,15 @@ describe('text utilities', () => {
     expect(round2(0.1 + 0.2)).toBe(0.3);
     expect(round2(690.8333)).toBe(690.83);
     expect(orderCase('t.status', ['todo', 'done'])).toContain("WHEN 'todo' THEN 0");
+  });
+});
+
+describe('normalizeTags cap (Round 13)', () => {
+  it('keeps at most MAX_TAGS tags, earlier ones first, after de-duplication', () => {
+    const many = Array.from({ length: 25 }, (_, i) => `tag${i}`);
+    expect(MAX_TAGS).toBe(20);
+    expect(normalizeTags(many)).toEqual(many.slice(0, 20));
+    expect(normalizeTags(['a', 'A', ...many])).toHaveLength(20);
+    expect(normalizeTags(['a', 'A', ...many])[0]).toBe('a');
   });
 });

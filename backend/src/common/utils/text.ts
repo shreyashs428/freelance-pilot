@@ -34,7 +34,14 @@ export function likePattern(q: string): string {
   return `%${q.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
-/** Trimmed, de-duplicated (case-insensitive) non-empty tags. */
+/** Most tags a record keeps (the API refuses more, see `IsTags`). */
+export const MAX_TAGS = 20;
+
+/**
+ * Trimmed, de-duplicated (case-insensitive) non-empty tags, at most `MAX_TAGS` (earlier ones win).
+ * Combining tag lists (merge, bulk "add tags", import updates) must never leave a record with more
+ * tags than its own edit form may send back.
+ */
 export function normalizeTags(tags: readonly string[] | null | undefined): string[] {
   if (!tags) return [];
   const seen = new Set<string>();
@@ -45,6 +52,7 @@ export function normalizeTags(tags: readonly string[] | null | undefined): strin
     if (!t || seen.has(key)) continue;
     seen.add(key);
     out.push(t);
+    if (out.length === MAX_TAGS) break;
   }
   return out;
 }

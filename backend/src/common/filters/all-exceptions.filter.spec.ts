@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
-import { AllExceptionsFilter, toErrorBody } from './all-exceptions.filter';
+import { AllExceptionsFilter, toErrorBody, tooManyRequestsMessage } from './all-exceptions.filter';
 
 beforeAll(() => jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined));
 import { mapAiError } from '../../ai/ai-client.service';
@@ -56,5 +56,20 @@ describe('mapAiError', () => {
     expect(mapAiError(500, '<html>').getResponse()).toEqual({ statusCode: 500, message: 'The AI service failed to answer', error: 'AI_FAILED' });
     expect(mapAiError(401, '{"detail":{"error":"UNAUTHORIZED","message":"bad key"}}').getStatus()).toBe(502);
     expect(mapAiError(401, '{"detail":{"error":"SESSION_EXPIRED","message":"expired"}}').getStatus()).toBe(401);
+  });
+});
+
+describe('framework errors keep contract messages (Round 13)', () => {
+  it('maps body-parser errors that Nest wrapped in an HttpException (as its Express adapter does)', () => {
+    const parse = Object.assign(new SyntaxError('Expected property name'), { status: 400, type: 'entity.parse.failed' });
+    expect(toErrorBody(new BadRequestException(parse.message, { cause: parse }))).toEqual({ statusCode: 400, message: 'Malformed JSON body', error: 'Bad Request' });
+    const big = Object.assign(new Error('request entity too large'), { status: 413, type: 'entity.too.large' });
+    expect(toErrorBody(new HttpException(big.message, 413, { cause: big }))).toEqual({ statusCode: 413, message: 'Request body is too large', error: 'Payload Too Large' });
+    expect(toErrorBody({ status: 413, type: 'entity.too.large', message: 'request entity too large' }).message).toBe('Request body is too large');
+  });
+
+  it('words the rate-limit message for people', () => {
+    expect(tooManyRequestsMessage(1)).toBe('Too many requests. Try again in 1 second.');
+    expect(tooManyRequestsMessage(42)).toBe('Too many requests. Try again in 42 seconds.');
   });
 });

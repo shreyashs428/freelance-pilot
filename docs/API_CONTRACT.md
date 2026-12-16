@@ -230,7 +230,7 @@ KnowledgeDoc { id, title, kind: 'note'|'proposal'|'contract'|'case_study'|'templ
 ### Backend routes
 - `GET /api/knowledge?q=&kind=&prospectId=&projectId=` → `KnowledgeDoc[]` (list omits `content`, includes `excerpt: string` first 240 chars)
 - `POST /api/knowledge` `{ title, kind?, content, tags?, prospectId?, projectId? }` → `KnowledgeDoc`
-- `POST /api/knowledge/upload` multipart `file` (.txt, .md, .markdown, .csv, .json, max 2 MB) + optional `kind`, `prospectId`, `projectId` → `KnowledgeDoc`
+- `POST /api/knowledge/upload` multipart `file` (.txt, .md, .markdown, .csv, .json, max 2 MB; UTF-8, UTF-16 with a byte-order mark, or Windows-1252) + optional `kind`, `prospectId`, `projectId` → `KnowledgeDoc`
 - `GET /api/knowledge/:id`, `PATCH /api/knowledge/:id`, `DELETE /api/knowledge/:id`
 - `GET /api/knowledge/corpus?since=<iso>` → `{ userId: string, generatedAt, deletedIds: string[], items: CorpusItem[] }` — everything the RAG index should hold for this user, used by the AI service to sync incrementally:
 ```ts
@@ -511,8 +511,8 @@ GeneratedProposal {
 - `GET /api/prospects/duplicates` → `DuplicateGroup[]` (exact email, phone with ≥ 7 digits, same normalised name + company, or same name when one of them has no company).
 - `POST /api/prospects/:id/merge` `{ sourceId, fields?: Partial<Record<MergeField, 'target'|'source'>> }` → the merged `ProspectDetail`. One transaction: fields use the chosen side, else the target unless it is empty; tags and notes are combined; activities, follow-ups, tasks, projects, knowledge documents and invoices move to the target; a note records the merge; the source is deleted (and removed from the RAG index). `400` for merging into itself or an unknown field, `404` for ids that aren't the user's.
 - `GET /api/export/:entity` (`prospects`|`tasks`) → `text/csv` with a UTF-8 BOM and `Content-Disposition: attachment; filename="<entity>-<date>.csv"`. Cells that start with `= + - @` are prefixed with `'` (CSV injection).
-- `POST /api/import/:entity/preview` `{ csv, mapping? }` → `ImportPreview`. CSV is sent as JSON text (`,` `;` or tab separated, quoted fields, ≤ 950,000 chars, ≤ 2,000 rows); headers are matched by synonyms when `mapping` is omitted.
-- `POST /api/import/:entity` `{ csv, mapping?, duplicates?: 'skip'|'update'|'create' }` → `ImportResult`. All valid rows in one transaction; invalid rows are skipped and reported. Duplicates: prospects by email or name + company; tasks by title + due date; repeats of an earlier row in the same file count as duplicates too. Task `project`/`prospect` columns are matched by name.
+- `POST /api/import/:entity/preview` `{ csv, mapping? }` → `ImportPreview`. CSV is sent as JSON text (`,` `;` or tab separated, quoted fields, ≤ 950,000 chars, ≤ 2,000 rows; these routes accept JSON bodies up to 4 MB, all others 1 MB); headers are matched by synonyms when `mapping` is omitted. A quoted value that is never closed → `400` naming the line it opens on.
+- `POST /api/import/:entity` `{ csv, mapping?, duplicates?: 'skip'|'update'|'create' }` → `ImportResult`. All valid rows in one transaction; invalid rows are skipped and reported. Duplicates: prospects by email or name + company; tasks by title + due date; repeats of an earlier row in the same file count as duplicates too, and so does a later row matching an existing record that an earlier row already matched (a record is updated at most once per import). Task `project`/`prospect` columns are matched by name.
 - `GET /api/templates` → `TemplateList` (knowledge documents of kind `template`).
 - `POST /api/templates/render` `{ templateId? | content?, prospectId? }` → `RenderedTemplate` (`400` when neither `templateId` nor `content`).
 - `POST /api/ai/proposals` `{ prospectId, brief? (≤ 4000) }` → `GeneratedProposal`, proxied to the AI service `POST /v1/proposals/generate` (`503` when AI is off).
@@ -671,3 +671,16 @@ No request or response shape changed. Client behaviour that relies on the contra
 - The web app checks the documented limits before sending, instead of surfacing the `400` message: `estimateMinutes` a whole number 0–100,000, `probability` a whole number 0–100, invoice `discount` ≥ 0 and `clientEmail` a valid address, project `budget`/`hourlyRate` ≥ 0, and the text lengths (task title 300, prospect/project/document names 200, time-entry description 500, profile name 120).
 - `PATCH /api/tasks/:id` from the task drawer: unsaved title, description and estimate edits are sent when the drawer closes (Escape, the close button, a link or another task), not only on blur.
 - `POST /api/tasks/reorder` / `POST /api/prospects/reorder`: unchanged; the board keeps showing the dropped order until the optimistic cache update arrives.
+
+## Bug fixes: backend robustness (Round 13)
+
+No response shape changed. Behaviour the services and the web app can rely on:
+
+- **Body limits.** `POST /api/import/:entity/preview` and `POST /api/import/:entity` accept JSON bodies up to 4 MB, so a CSV within the documented 950,000 characters always fits (accented text used to overflow the 1 MB limit at about half that). Every other route keeps the 1 MB limit.
+- **Error messages** keep the documented `{ statusCode, message, error }` shape with stable wording: a malformed JSON body (or a bare `null`) → `400 "Malformed JSON body"`; a body over the limit → `413 "Request body is too large"`; the general rate limit (`RATE_LIMIT`, and `AUTH_RATE_LIMIT` on the auth routes) → `429 "Too many requests. Try again in N seconds."` (it used to be `"ThrottlerException: Too Many Requests"` and the parser's own text).
+- **CSV import.** A quoted value that is never closed → `400` with `Line N opens a quoted value (") that is never closed…` (it used to swallow the rest of the file into one cell). In `duplicates: 'update'` mode a record is updated at most once; a later row that matches the same record is reported as a duplicate and skipped. Number cells accept units: task estimates `2h`, `1h 30m`, `1h30`, `1:30`, `90 min`, `1.5 hours` (bare numbers stay minutes); money `5k`, `$1.2M`. A cell that still can't be read is left empty with a warning, as before.
+- **Tags** are capped at 20 everywhere a list is combined (bulk `addTags`, prospect merge, import update). The earlier tags win, so every stored record can be sent back through `PATCH` unchanged.
+- **Search** (`q` on lists, `/api/search`, `/api/ai/memories?q=`, and the task `tag` filter) is case-insensitive for all Unicode letters, not only ASCII: `émilie` finds `Émilie`, `ÖLBERG` finds `Ölberg`.
+- **Saved views** follow the records they filter on: merging a prospect points views filtered on the merged one at the target; deleting a prospect or project removes that filter key from views (other keys stay).
+- **Time entries** keep their project: when a task gets a project, its entries that had none get it too (project totals, `/api/invoices/unbilled` and the timesheet agree); when a task is deleted, its entries keep the task's project (only `taskId` becomes `null`).
+- **Knowledge upload** reads UTF-16 files with a byte-order mark (Excel/Notepad "Unicode") and Windows-1252 files (Excel "CSV", older Notepad) instead of rejecting them. The web app's CSV import reads the same encodings.

@@ -18,6 +18,7 @@ import { ProjectsService, type ProjectView } from '../projects/projects.service'
 import { Task } from '../tasks/task.entity';
 import { TasksService, type TaskView } from '../tasks/tasks.service';
 import { User } from '../users/user.entity';
+import { relinkViewFilters } from '../views/view-links';
 import { Activity } from './activity.entity';
 import { computeLeadScore, median } from './lead-score';
 import { Prospect } from './prospect.entity';
@@ -298,6 +299,7 @@ export class ProspectsService {
       await m.update(Project, where, { prospectId: target.id, updatedAt: now });
       await m.update(KnowledgeDoc, where, { prospectId: target.id, updatedAt: now });
       await m.update(Invoice, where, { prospectId: target.id });
+      await relinkViewFilters(m, user.id, 'prospectId', source.id, target.id);
       await m.save(
         m.create(Activity, {
           userId: user.id,
@@ -453,6 +455,7 @@ export class ProspectsService {
       await m.update(KnowledgeDoc, { userId: user.id, prospectId: p.id }, { prospectId: null, updatedAt: now });
       // Invoices keep their client snapshot (name, company, email) and simply lose the link.
       await m.update(Invoice, { userId: user.id, prospectId: p.id }, { prospectId: null });
+      await relinkViewFilters(m, user.id, 'prospectId', p.id, null);
       await m.delete(Prospect, { userId: user.id, id: p.id });
       await addTombstones(m, user.id, 'activity', acts.map((a) => a.id));
       await addTombstones(m, user.id, 'prospect', [p.id]);
