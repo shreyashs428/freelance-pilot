@@ -1,12 +1,15 @@
-import { ArrowDown, ArrowUp, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, UserPlus, Users } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Avatar, EmptyState, Skeleton } from '@/components/ui'
+import { ShowMore } from '@/components/show-more'
+import { Avatar, Button, EmptyState, Skeleton } from '@/components/ui'
+import { useProgressiveList } from '@/hooks/use-progressive-list'
 import { SOURCE_LABELS, STAGE_META } from '@/lib/constants'
 import { formatCurrency, formatRelativeTime, formatShortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
+import { useUiStore } from '@/stores/ui'
 import { PROSPECT_STAGES, type Prospect } from '@/types'
 import { ScoreBadge, StaleBadge, StagePill } from './prospect-badges'
 
@@ -39,7 +42,10 @@ export function ProspectTable({ prospects, loading }: { prospects: Prospect[]; l
   const [sort, setSort] = useState<{ key: Key; dir: 1 | -1 }>({ key: 'score', dir: -1 })
   const navigate = useNavigate()
   const currency = useAuthStore((s) => s.user?.currency ?? 'USD')
-  const rows = useMemo(() => [...prospects].sort((a, b) => cmp(a, b, sort.key) * sort.dir), [prospects, sort])
+  const openCreate = useUiStore((s) => s.openCreate)
+  const sorted = useMemo(() => [...prospects].sort((a, b) => cmp(a, b, sort.key) * sort.dir), [prospects, sort])
+  const page = useProgressiveList(sorted, { pageSize: 100, resetKey: `${sort.key}:${sort.dir}` })
+  const rows = page.visible
 
   if (loading) {
     return (
@@ -50,7 +56,19 @@ export function ProspectTable({ prospects, loading }: { prospects: Prospect[]; l
       </div>
     )
   }
-  if (!prospects.length) return <EmptyState icon={<Users />} title="No prospects yet" description="Add your first lead to start building a pipeline." />
+  if (!prospects.length)
+    return (
+      <EmptyState
+        icon={<Users />}
+        title="No prospects yet"
+        description="Add a lead with its deal value and probability: the dashboard, pipeline insights and income goal all build on it. Press ⇧N anywhere, or import a CSV."
+        action={
+          <Button variant="primary" leftIcon={<UserPlus />} onClick={() => openCreate('prospect')}>
+            Add your first prospect
+          </Button>
+        }
+      />
+    )
 
   const th = (k: Key, label: string, className?: string) => {
     const active = sort.key === k
@@ -130,6 +148,7 @@ export function ProspectTable({ prospects, loading }: { prospects: Prospect[]; l
           ))}
         </tbody>
       </table>
+      <ShowMore list={page} pageSize={100} noun="prospects" />
       <p className="sr-only">Stages: {PROSPECT_STAGES.map((s) => STAGE_META[s].label).join(', ')}</p>
     </div>
   )

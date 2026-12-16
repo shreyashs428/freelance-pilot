@@ -5,6 +5,7 @@ import { Project } from '../projects/project.entity';
 import { Task } from '../tasks/task.entity';
 
 @Entity('time_entries')
+@Index(['userId', 'billable', 'invoiceId'])
 @Index(['userId', 'startedAt'])
 export class TimeEntry extends OwnedRow {
   @Column({ type: 'varchar', length: 500, nullable: true })

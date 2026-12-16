@@ -27,6 +27,9 @@ export class AppConfig {
   readonly ragSyncDebounceMs: number;
   readonly aiStatusCacheMs: number;
   readonly aiTimeoutMs: number;
+  readonly aiRateLimit: number;
+  /** Express `trust proxy` setting: which hops may set X-Forwarded-For (client IPs for rate limits). */
+  readonly trustProxy: string;
 
   constructor(config: ConfigService) {
     const get = (key: string) => config.get<string>(key) ?? process.env[key];
@@ -56,5 +59,7 @@ export class AppConfig {
     this.ragSyncDebounceMs = int(get('RAG_SYNC_DEBOUNCE_MS'), 2000);
     this.aiStatusCacheMs = int(get('AI_STATUS_CACHE_MS'), 30_000);
     this.aiTimeoutMs = int(get('AI_TIMEOUT_MS'), 90_000);
+    this.aiRateLimit = Math.max(1, int(get('AI_RATE_LIMIT'), 30));
+    this.trustProxy = (get('TRUST_PROXY') || 'loopback').trim();
   }
 }

@@ -13,7 +13,8 @@ CONTRACT_READ = {"get_dashboard", "list_tasks", "get_task", "list_prospects", "g
                  "get_receivables", "list_invoices", "get_invoice", "get_unbilled_time",  # "Invoices (added)" section
                  "get_next_actions", "list_memories",  # "Agent memory, planning and next actions (Round 2)" section
                  "get_agenda", "get_notifications",  # "Daily productivity (Round 3)" section
-                 "get_pipeline_analytics", "find_duplicate_prospects", "list_templates", "render_template"}  # "CRM and pipeline intelligence (Round 4)"
+                 "get_pipeline_analytics", "find_duplicate_prospects", "list_templates", "render_template",  # "CRM and pipeline intelligence (Round 4)"
+                 "get_timesheet"}  # "Production readiness and finish (Round 5)"
 CONTRACT_WRITE = {"create_task", "update_task", "complete_task", "create_subtasks", "create_prospect", "update_prospect", "move_prospect_stage",
                   "log_activity", "schedule_follow_up", "complete_follow_up", "create_project", "update_project", "start_timer", "stop_timer", "log_time",
                   "create_invoice", "update_invoice_status", "remember", "forget_memory", "reschedule_item"}

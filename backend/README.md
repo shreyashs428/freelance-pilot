@@ -51,7 +51,7 @@ in both `.env` files; without it everything else works and `GET /api/ai/status` 
 See [`.env.example`](.env.example): `PORT`, `DATABASE_PATH`, `JWT_SECRET` (required when
 `NODE_ENV=production`; a development fallback is used with a warning otherwise), `JWT_EXPIRES_IN`,
 `CORS_ORIGIN` (comma-separated), `AI_SERVICE_URL`, `AI_SERVICE_KEY`, `ALLOW_DEMO`, `NODE_ENV`, plus optional
-tuning (`RATE_LIMIT`, `AUTH_RATE_LIMIT`, `RAG_SYNC_DEBOUNCE_MS`, `AI_STATUS_CACHE_MS`, `AI_TIMEOUT_MS`).
+tuning (`RATE_LIMIT`, `AUTH_RATE_LIMIT`, `AI_RATE_LIMIT` (per-account limit on AI routes, default 30/min), `TRUST_PROXY` (Express `trust proxy`, default `loopback`), `RAG_SYNC_DEBOUNCE_MS`, `AI_STATUS_CACHE_MS`, `AI_TIMEOUT_MS`).
 
 ## Modules
 

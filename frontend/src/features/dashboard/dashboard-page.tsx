@@ -20,6 +20,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { DashboardData, Task } from '@/types'
 import { BriefingCard } from './briefing-card'
+import { GettingStartedCard } from './getting-started-card'
+import { IncomeGoalCard } from './income-goal-card'
 import { NextActionsCard } from './next-actions-card'
 import { PipelineChart, RevenueChart, TimeChart } from './charts'
 import { StatCard } from './stat-card'
@@ -267,6 +269,7 @@ export default function DashboardPage() {
         </Card>
       ) : (
         <div className="space-y-4">
+          <GettingStartedCard />
           <Stats d={data} currency={currency} />
 
           <div className="grid gap-4 lg:grid-cols-3">
@@ -290,6 +293,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="space-y-4">
+              <IncomeGoalCard goal={data.goal ?? null} currency={currency} />
               {data.invoices && <ReceivablesCard d={data.invoices} currency={currency} />}
               <Card>
                 <CardHeader title="Pipeline by stage" description={`${formatCurrency(data.prospects.pipelineValue, currency)} open`} action={<Link to="/prospects" className="text-xs font-medium text-accent hover:underline">View</Link>} />

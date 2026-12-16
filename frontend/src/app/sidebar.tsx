@@ -18,6 +18,8 @@ function NavRow({ item, collapsed, badge, onNavigate }: { item: NavItem; collaps
       to={item.to}
       end={item.end}
       onClick={onNavigate}
+      // Icon-only when collapsed: the tooltip is visual, so name the link explicitly.
+      aria-label={collapsed ? (badge ? `${item.label}, ${badge} need attention` : item.label) : undefined}
       className={({ isActive }) =>
         cn(
           'group relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium outline-none transition-colors',

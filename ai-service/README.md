@@ -66,6 +66,7 @@ All settings come from environment variables or `.env` (see `.env.example` for e
 | `AGENT_MAX_STEPS` | `8` | Max model turns per chat request |
 | `TOOL_TIMEOUT_SECONDS` | `15` | Per-tool timeout |
 | `REQUEST_TIMEOUT_SECONDS` | `300` | Overall chat request deadline |
+| `MAX_REQUEST_BYTES` | `2000000` | Larger request bodies get `413 PAYLOAD_TOO_LARGE` |
 | `HEARTBEAT_SECONDS` | `15` | SSE `: ping` comment interval |
 | `RAG_ENABLED` | `true` | Knowledge base on/off (`/v1/rag/*` answer 503 `RAG_DISABLED` when off) |
 | `EMBEDDINGS_PROVIDER` | `auto` | `auto` = Gemini if `GEMINI_API_KEY`, else Voyage if `VOYAGE_API_KEY`, else `local`; or `gemini` / `voyage` / `local` |

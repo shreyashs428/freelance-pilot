@@ -17,6 +17,7 @@ export interface UserView {
   paymentInstructions: string | null;
   defaultTaxRate: number;
   paymentTermsDays: number;
+  monthlyIncomeGoal: number | null;
 }
 
 export function normalizeEmail(email: string): string {
@@ -50,6 +51,7 @@ export class UsersService {
       paymentInstructions: u.paymentInstructions ?? null,
       defaultTaxRate: Number(u.defaultTaxRate ?? 0),
       paymentTermsDays: Number(u.paymentTermsDays ?? 14),
+      monthlyIncomeGoal: u.monthlyIncomeGoal === null || u.monthlyIncomeGoal === undefined ? null : Number(u.monthlyIncomeGoal),
     };
   }
 }

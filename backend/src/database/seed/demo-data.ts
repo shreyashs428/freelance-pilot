@@ -41,6 +41,8 @@ export const DEMO_BILLING = {
   paymentInstructions: 'Bank transfer to Rivera Digital Studio (account details on request), or pay by card using the link in the invoice email. Please quote the invoice number.',
   defaultTaxRate: 0,
   paymentTermsDays: 14,
+  monthlyIncomeGoal: 12000 as number | null,
+  onboardingDismissedAt: null as string | null,
 };
 
 export const DEMO_EMAIL = 'demo@freelancepilot.app';

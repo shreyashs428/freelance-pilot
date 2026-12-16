@@ -17,7 +17,8 @@ export function configureApp(app: INestApplication): INestApplication {
   const config = app.get(AppConfig);
   const express = app as NestExpressApplication;
   express.disable('x-powered-by');
-  express.set('trust proxy', 'loopback');
+  // 'loopback' by default; behind a reverse proxy in another container use e.g. TRUST_PROXY=uniquelocal.
+  express.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy);
   // Knowledge documents can be up to 200k characters.
   express.useBodyParser('json', { limit: '1mb' });
   express.useBodyParser('urlencoded', { extended: true, limit: '1mb' });

@@ -1,0 +1,56 @@
+# Optional: run the whole stack with Docker.  cp .env.example .env  (fill in the two secrets), then
+#   docker compose up --build        →  http://localhost:8080
+# Data lives in named volumes (api-data, ai-data). AI provider keys are optional: without them the
+# app works normally and AI features stay hidden.
+name: freelancepilot
+
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_PATH: /data/freelance-pilot.sqlite
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (see .env.example)}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGIN: ${PUBLIC_URL:-http://localhost:8080}
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:?Set AI_SERVICE_KEY in .env (see .env.example)}
+      ALLOW_DEMO: ${ALLOW_DEMO:-true}
+      AI_RATE_LIMIT: ${AI_RATE_LIMIT:-30}
+      # nginx runs in another container on the private Docker network.
+      TRUST_PROXY: uniquelocal
+    volumes:
+      - api-data:/data
+    depends_on:
+      ai:
+        condition: service_started
+
+  ai:
+    build: ./ai-service
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:?Set AI_SERVICE_KEY in .env (see .env.example)}
+      BACKEND_URL: http://backend:3000/api
+      RAG_DB_PATH: /data/rag.sqlite
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+    volumes:
+      - ai-data:/data
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  api-data:
+  ai-data:

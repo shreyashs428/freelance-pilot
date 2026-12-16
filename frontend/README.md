@@ -12,7 +12,7 @@ npm run build      # tsc -b && vite build
 npm run lint       # oxlint
 ```
 
-Environment (`.env.example`): `VITE_API_URL` (call an API origin directly instead of the proxy), `VITE_PROXY_TARGET` (dev proxy target), `VITE_MOCK` (`true` = mock API, loaded via dynamic import and excluded from production builds).
+Environment (`.env.example`): `VITE_API_URL` (call an API origin directly instead of the proxy), `VITE_PROXY_TARGET` (dev proxy target), `VITE_MOCK` (`true` = mock API, loaded via dynamic import and excluded from production builds), `VITE_CSP` (`off` skips the Content-Security-Policy meta tag the build adds; see `vite-plugins/csp.ts`).
 
 Mock mode tips: sign in with any credentials (password `wrong` returns 401) or “Try the demo”. Set `localStorage['fp-mock-ai'] = 'off'` to see the app with AI disabled; delete `localStorage['fp-mock-db']` to reset data. In the copilot, messages containing “delete” trigger a confirmation, “fail” an error, “cold”, “promise/Acme”, “draft” and “add task …” exercise tools, sources and citations.
 

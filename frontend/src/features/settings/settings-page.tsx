@@ -15,6 +15,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemePreference } from '@/stores/theme'
 import type { BillingProfile, User } from '@/types'
 import { toast } from 'sonner'
+import { AccountCard } from './account-card'
+import { GoalCard, OnboardingPreferenceCard } from './goal-card'
 import { MemoryCard } from './memory-card'
 import { UsageCard } from './usage-card'
 
@@ -325,6 +327,9 @@ export default function SettingsPage() {
           <StaggerItem>
             <BillingCard />
           </StaggerItem>
+          <StaggerItem>
+            <AccountCard />
+          </StaggerItem>
           {ai && (
             <StaggerItem>
               <MemoryCard />
@@ -338,7 +343,13 @@ export default function SettingsPage() {
         </div>
         <div className="space-y-4">
           <StaggerItem>
+            <GoalCard />
+          </StaggerItem>
+          <StaggerItem>
             <AppearanceCard />
+          </StaggerItem>
+          <StaggerItem>
+            <OnboardingPreferenceCard />
           </StaggerItem>
           <StaggerItem>
             <AiStatusCard />

@@ -60,6 +60,8 @@ export interface User {
   defaultTaxRate: number
   /** Days from issue to due date for new invoices. */
   paymentTermsDays: number
+  /** Round 5: monthly income target in the user's currency (null = none). */
+  monthlyIncomeGoal: number | null
   createdAt: Timestamp
 }
 
@@ -517,6 +519,8 @@ export interface DashboardData {
     unbilledAmount: number
     unbilledMinutes: number
   }
+  /** Round 5: monthly income goal pacing; null when no goal is set. */
+  goal: IncomeGoal | null
   todayTasks: Task[]
   recentActivity: (Activity & { prospectName: string })[]
 }
@@ -1061,3 +1065,99 @@ export type AgentEvent =
   | { type: 'done' }
 
 export type AgentEventType = AgentEvent['type']
+
+// ---------------------------------------------------------------- Round 5: production readiness and finish
+
+export type IncomeGoalStatus = 'reached' | 'on_track' | 'behind'
+
+export interface IncomeGoal {
+  month: string
+  target: number
+  /** Invoices paid this month. */
+  collected: number
+  /** Outstanding invoices due by month end (incl. overdue). */
+  invoicedDue: number
+  /** Weighted value of open deals expected to close this month. */
+  pipelineWeighted: number
+  projected: number
+  /** collected / target in percent (may exceed 100). */
+  progress: number
+  /** Share of the month elapsed, percent. */
+  expectedProgress: number
+  remaining: number
+  daysLeft: number
+  neededPerDay: number
+  status: IncomeGoalStatus
+}
+
+export type OnboardingStepId = 'profile' | 'prospect' | 'project' | 'task' | 'time' | 'invoice' | 'knowledge' | 'goal' | 'copilot'
+
+export interface OnboardingStep {
+  id: OnboardingStepId
+  title: string
+  description: string
+  done: boolean
+  href: string
+}
+
+export interface Onboarding {
+  steps: OnboardingStep[]
+  completed: number
+  total: number
+  progress: number
+  allDone: boolean
+  dismissed: boolean
+}
+
+export type TimesheetBillable = 'all' | 'billable' | 'non_billable'
+
+export interface TimesheetFilters {
+  from?: ISODate
+  to?: ISODate
+  projectId?: ID
+  prospectId?: ID
+  billable?: TimesheetBillable
+}
+
+export interface TimesheetLine {
+  id: ID
+  date: ISODate
+  startedAt: Timestamp
+  endedAt: Timestamp
+  minutes: number
+  description: string | null
+  taskId: ID | null
+  taskTitle: string | null
+  projectId: ID | null
+  projectName: string | null
+  clientName: string | null
+  billable: boolean
+  rate: number
+  amount: number
+  invoiceNumber: string | null
+}
+
+export interface Timesheet {
+  from: ISODate
+  to: ISODate
+  timezone: string
+  currency: string
+  totals: { minutes: number; billableMinutes: number; nonBillableMinutes: number; amount: number; entries: number; days: number; activeDays: number }
+  byProject: { projectId: ID | null; projectName: string | null; color: string | null; clientName: string | null; minutes: number; billableMinutes: number; amount: number; entries: number }[]
+  byTask: { taskId: ID | null; taskTitle: string | null; projectName: string | null; minutes: number }[]
+  byDay: { date: ISODate; minutes: number; billableMinutes: number }[]
+  entries: TimesheetLine[]
+  filters: { projectId: ID | null; prospectId: ID | null; billable: TimesheetBillable }
+  project: { id: ID; name: string } | null
+  client: { id: ID; name: string; company: string | null } | null
+  freelancer: { name: string; businessName: string | null; email: string }
+}
+
+export interface AccountExport {
+  format: 'freelancepilot-export'
+  version: number
+  exportedAt: Timestamp
+  user: User
+  counts: Record<string, number>
+  data: Record<string, Record<string, unknown>[]>
+}

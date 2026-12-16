@@ -284,6 +284,7 @@ def dashboard(d: dict[str, Any]) -> dict[str, Any]:
             "time": time_block,
             "revenue": revenue,
             "invoices": d.get("invoices"),
+            "goal": d.get("goal"),
             "todayTasks": [task(t) for t in d.get("todayTasks") or []],
             "recentActivity": [activity(a) for a in (d.get("recentActivity") or [])[:6]],
         }

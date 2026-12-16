@@ -16,6 +16,8 @@ Browser ──► React (5173) ──/api──► NestJS (3000) ──X-Interna
                                    ◄──────── tools call the REST API with the user's own JWT ────┘
 ```
 
+In production (or `docker compose up`) the built React app is served by nginx on port 8080, which also proxies `/api`.
+
 ## What it does
 
 - **Tasks:** kanban board and list, drag and drop, quick-add syntax (`Send invoice !high @tomorrow #billing`), subtasks, priorities, due dates, time tracked per task, **repeating tasks** (daily, weekdays, every N weeks on chosen days, monthly, with an end date; finishing one schedules the next), saved views, atomic bulk edits and a keyboard-driven list (`J`/`K`, `X`, `E`, `O`, `Del`). Deletes are undoable.
@@ -27,6 +29,10 @@ Browser ──► React (5173) ──/api──► NestJS (3000) ──X-Interna
 - **Projects and time:** projects linked to clients, budgets, a live timer, manual entries, billable hours and earnings at your rate.
 - **Invoices:** turn unbilled billable time (grouped per task at the right rate) and fixed line items into numbered invoices (`INV-2026-0001`) with tax and discounts; draft → sent → paid with automatic overdue status; billed time is locked; a polished invoice view that prints or saves to PDF from the browser; a "who owes you" receivables view; your business details and payment terms in Settings.
 - **Knowledge base:** proposals, rate cards, SOWs, meeting notes and templates. These, plus your CRM notes and activity history, feed the AI's retrieval index.
+- **Timesheets** (`/timesheet`): pick a week, a month or any range, filter by client, project or billable time, and get totals, hours by day and project, and a client-ready sheet to print or download as CSV.
+- **Monthly income goal:** set a target in Settings and the dashboard shows paid, invoiced-and-due and likely-from-deals income against it, your pace for the month and how much you need per day.
+- **Getting started:** new accounts get a checklist on the dashboard (rate, first prospect, project, task, time, invoice, knowledge, goal, copilot) that ticks itself off as you go; empty pages explain what to do next.
+- **Account & security:** change your password (signs out every other device), sign out everywhere, export all your data as one JSON file, or delete the account and everything in it, including the AI search index.
 - **Dashboard:** pipeline value, weighted value, win rate, revenue won vs. collected by month, receivables (outstanding, overdue, unbilled), hours this week, today's tasks and follow-ups, and a ranked **next best actions** list (invoices to chase, deals going cold, overdue work, time to bill) that works without AI.
 - **AI copilot** (only shown when an AI key is configured):
   - Agent loop with 50+ tools: plans your day, reads your agenda and alerts, reschedules items, sets up repeating tasks, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails, answers "who owes me money?" and drafts invoices from unbilled time.
@@ -42,7 +48,23 @@ The app works fully with **no AI key**: AI surfaces are hidden, and retrieval st
 
 ## AI architecture in one paragraph
 
-The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. Around the loop: per-user long-term memory ranked into the prompt, dynamic tool selection (BM25 over tool docs, ~18 of 46 tools offered per turn), prompt-injection guardrails (scan, defang and fence untrusted text; write tools may only target ids seen in the run), a retrieval cache with near-duplicate matching, and per-run telemetry. Offline evals report Recall@k, MRR and nDCG for retrieval and tool-selection recall for the agent. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
+The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. Around the loop: per-user long-term memory ranked into the prompt, dynamic tool selection (BM25 over tool docs, ~18 of 53 tools offered per turn), prompt-injection guardrails (scan, defang and fence untrusted text; write tools may only target ids seen in the run), a retrieval cache with near-duplicate matching, and per-run telemetry. Offline evals report Recall@k, MRR and nDCG for retrieval and tool-selection recall for the agent. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
+
+## Production readiness
+
+- **Security:** helmet headers and `Cache-Control: no-store` on the API, a strict Content-Security-Policy baked into the built `index.html` (inline script allowed only by hash), per-IP and per-login rate limits plus a per-account limit on AI routes (`AI_RATE_LIMIT`, `429` with `Retry-After`), request-size limits on both services, bcrypt passwords, JWTs that are revoked on password change, an internal shared key between the API and the AI service, and per-user isolation of data and the RAG index.
+- **Performance:** composite SQLite indexes on the hot filters (`userId` with status, due and close dates), lazy-loaded routes with vendor chunks (no chunk over 600 kB), long lists rendered progressively.
+- **Accessibility:** skip link, focus-trapped dialogs, labelled controls (every route is audited for unnamed buttons, links, fields and images, and a single `<h1>`, in the test suite), page changes announced to screen readers, reduced-motion support.
+- **CI:** [GitHub Actions](.github/workflows/ci.yml) runs the backend (type-check, unit, e2e, build) and the frontend (oxlint, tests, build) on Ubuntu and Windows, and the AI service tests and evals on Python 3.11 and 3.13. No secrets needed.
+
+## Run it with Docker (optional)
+
+```bash
+cp .env.example .env      # set JWT_SECRET and AI_SERVICE_KEY; AI keys are optional
+docker compose up --build # → http://localhost:8080
+```
+
+nginx serves the built app with security headers and proxies `/api` (including the copilot's event stream) to the API; SQLite files live in the `api-data` and `ai-data` volumes.
 
 ## Run it on Windows
 
@@ -96,7 +118,7 @@ cd frontend; npm install; npm run dev
 
 ```powershell
 cd backend;    npm test; npm run test:e2e
-cd frontend;   npm test; npm run build
+cd frontend;   npm test; npm run build; npx oxlint
 cd ai-service; .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt; .\.venv\Scripts\pytest -q
 cd ai-service; .\.venv\Scripts\python.exe -m app.rag.eval        # retrieval quality report
 cd ai-service; .\.venv\Scripts\python.exe -m app.evals           # agent tool-selection / planning report

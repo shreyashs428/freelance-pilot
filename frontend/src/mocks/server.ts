@@ -34,6 +34,12 @@ import type {
   TimeEntry,
   UnbilledGroup,
   UnbilledView,
+  IncomeGoal,
+  Onboarding,
+  OnboardingStep,
+  Timesheet,
+  TimesheetBillable,
+  TimesheetLine,
 } from '@/types'
 import { PROSPECT_STAGES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
@@ -71,6 +77,7 @@ function migrate(d: MockDb): MockDb {
   for (const e of d.time) e.invoiceId ??= null
   d.views ??= []
   d.readNotifications ??= []
+  if (d.user.monthlyIncomeGoal === undefined) d.user.monthlyIncomeGoal = DEMO_BILLING.monthlyIncomeGoal
   return d
 }
 function save() {
@@ -275,8 +282,159 @@ function dashboard(): DashboardData {
       wonThisMonth: won.filter((p) => p.updatedAt.slice(0, 7) === months[5]).reduce((n, p) => n + p.value, 0),
       wonByMonth: months.map((month, i) => ({ month, value: i < 5 ? base[i] : won.filter((p) => p.updatedAt.slice(0, 7) === month).reduce((n, p) => n + p.value, 0) })),
     },
+    goal: incomeGoal(active),
     todayTasks: top.filter((t) => t.dueDate && t.dueDate <= t0 && (t.status !== 'done' || t.completedAt?.slice(0, 10) === t0)).map(viewTask),
     recentActivity: [...db.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 10).map((a) => ({ ...a, prospectName: db.prospects.find((p) => p.id === a.prospectId)?.name ?? 'Unknown' })),
+  }
+}
+
+/** Mirrors backend `dashboard/income-goal.ts`. */
+function incomeGoal(active: ProspectRow[]): IncomeGoal | null {
+  const target = db.user.monthlyIncomeGoal
+  if (!target || target <= 0) return null
+  const t0 = today()
+  const month = t0.slice(0, 7)
+  const [y, m] = month.split('-').map(Number)
+  const total = new Date(y, m, 0).getDate()
+  const monthEnd = `${month}-${String(total).padStart(2, '0')}`
+  const day = Number(t0.slice(8, 10))
+  const collected = invoiceSummary().paidThisMonth
+  const invoicedDue = db.invoices.filter((r) => r.status === 'sent' && r.dueDate <= monthEnd).reduce((n, r) => n + computeTotals(r.items, r.taxRate, r.discount).total, 0)
+  const pipelineWeighted = Math.round(active.filter((p) => p.expectedCloseDate && p.expectedCloseDate <= monthEnd).reduce((n, p) => n + (p.value * p.probability) / 100, 0) * 100) / 100
+  const projected = Math.round((collected + invoicedDue + pipelineWeighted) * 100) / 100
+  const remaining = Math.max(0, target - collected)
+  const daysLeft = Math.max(1, total - day + 1)
+  return {
+    month,
+    target,
+    collected,
+    invoicedDue,
+    pipelineWeighted,
+    projected,
+    progress: Math.round((collected / target) * 1000) / 10,
+    expectedProgress: Math.round((day / total) * 1000) / 10,
+    remaining,
+    daysLeft,
+    neededPerDay: Math.round((remaining / daysLeft) * 100) / 100,
+    status: collected >= target ? 'reached' : projected >= target ? 'on_track' : 'behind',
+  }
+}
+
+/** Mirrors backend `dashboard/onboarding.ts`. */
+function onboarding(): Onboarding {
+  const u = db.user
+  const steps: OnboardingStep[] = [
+    { id: 'profile', title: 'Set your rate and business details', description: 'Your hourly rate drives earnings; business details print on invoices.', done: Boolean(u.businessName || u.paymentInstructions) || u.hourlyRate !== 50, href: '/settings' },
+    { id: 'prospect', title: 'Add your first prospect', description: 'Track a lead from first contact to won, with follow-ups and notes.', done: db.prospects.length > 0, href: '/prospects' },
+    { id: 'project', title: 'Create a project', description: 'Group tasks and time for a client, with a budget and a rate.', done: db.projects.length > 0, href: '/projects' },
+    { id: 'task', title: 'Plan a task', description: 'Try quick-add: “Send proposal !high @friday #sales”.', done: db.tasks.length > 0, href: '/tasks' },
+    { id: 'time', title: 'Track some time', description: 'Start a timer on a task or log hours you already worked.', done: db.time.length > 0, href: '/time' },
+    { id: 'invoice', title: 'Send your first invoice', description: 'Turn unbilled time into a numbered invoice in two clicks.', done: db.invoices.length > 0, href: '/invoices' },
+    { id: 'knowledge', title: 'Add a document to your knowledge base', description: 'Rate cards, past proposals and notes ground the copilot’s answers.', done: db.docs.length > 0, href: '/knowledge' },
+    { id: 'goal', title: 'Set a monthly income goal', description: 'See every day whether you are on pace, from paid invoices and deals closing.', done: Boolean(u.monthlyIncomeGoal), href: '/settings#goal' },
+  ]
+  if (AI_ENABLED) steps.push({ id: 'copilot', title: 'Ask the copilot something', description: 'For example “What should I focus on today?”.', done: db.conversations.length > 0, href: '/copilot' })
+  const completed = steps.filter((x) => x.done).length
+  return { steps, completed, total: steps.length, progress: Math.round((completed / steps.length) * 100), allDone: completed === steps.length, dismissed: Boolean(db.onboardingDismissedAt) }
+}
+
+/** Mirrors backend `reports/timesheet.ts` (local dates, finished entries only). */
+function timesheet(query: URLSearchParams): Timesheet {
+  const monday = (() => {
+    const d = new Date()
+    const back = (d.getDay() + 6) % 7
+    return isoDate(-back)
+  })()
+  const from = query.get('from') || monday
+  const to = query.get('to') || (() => {
+    const d = new Date(`${from}T12:00:00`)
+    d.setDate(d.getDate() + 6)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })()
+  const projectId = query.get('projectId')
+  const prospectId = query.get('prospectId')
+  const billable = (query.get('billable') as TimesheetBillable | null) ?? 'all'
+  const days: string[] = []
+  for (let d = new Date(`${from}T12:00:00`); days.length < 367; d.setDate(d.getDate() + 1)) {
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    if (key > to) break
+    days.push(key)
+  }
+  const rows = db.time
+    .filter((e) => e.endedAt)
+    .filter((e) => {
+      const day = localDay(e.startedAt)
+      if (day < from || day > to) return false
+      if (projectId && e.projectId !== projectId) return false
+      if (prospectId) {
+        const task = db.tasks.find((t) => t.id === e.taskId)
+        if (projectProspect(e.projectId) !== prospectId && task?.prospectId !== prospectId) return false
+      }
+      if (billable === 'billable' && !e.billable) return false
+      if (billable === 'non_billable' && e.billable) return false
+      return true
+    })
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+  const entries: TimesheetLine[] = rows.map((e) => {
+    const project = db.projects.find((p) => p.id === e.projectId)
+    const minutes = minutesOf(e)
+    const rate = rateFor(e.projectId)
+    return {
+      id: e.id,
+      date: localDay(e.startedAt),
+      startedAt: e.startedAt,
+      endedAt: e.endedAt!,
+      minutes,
+      description: e.description,
+      taskId: e.taskId,
+      taskTitle: db.tasks.find((t) => t.id === e.taskId)?.title ?? null,
+      projectId: e.projectId,
+      projectName: project?.name ?? null,
+      clientName: prospectLabel(projectProspect(e.projectId)),
+      billable: e.billable,
+      rate,
+      amount: e.billable ? Math.round((minutes / 60) * rate * 100) / 100 : 0,
+      invoiceNumber: db.invoices.find((v) => v.id === e.invoiceId)?.number ?? null,
+    }
+  })
+  const byProject = new Map<string, Timesheet['byProject'][number]>()
+  const byTask = new Map<string, Timesheet['byTask'][number]>()
+  for (const l of entries) {
+    const key = l.projectId ?? '-'
+    const p = byProject.get(key) ?? { projectId: l.projectId, projectName: l.projectName, color: db.projects.find((x) => x.id === l.projectId)?.color ?? null, clientName: l.clientName, minutes: 0, billableMinutes: 0, amount: 0, entries: 0 }
+    p.minutes += l.minutes
+    p.billableMinutes += l.billable ? l.minutes : 0
+    p.amount = Math.round((p.amount + l.amount) * 100) / 100
+    p.entries += 1
+    byProject.set(key, p)
+    const tKey = l.taskId ?? `-:${key}`
+    const t = byTask.get(tKey) ?? { taskId: l.taskId, taskTitle: l.taskTitle, projectName: l.projectName, minutes: 0 }
+    t.minutes += l.minutes
+    byTask.set(tKey, t)
+  }
+  const byDay = days.map((date) => ({
+    date,
+    minutes: entries.filter((l) => l.date === date).reduce((n, l) => n + l.minutes, 0),
+    billableMinutes: entries.filter((l) => l.date === date && l.billable).reduce((n, l) => n + l.minutes, 0),
+  }))
+  const minutes = entries.reduce((n, l) => n + l.minutes, 0)
+  const billableMinutes = entries.filter((l) => l.billable).reduce((n, l) => n + l.minutes, 0)
+  const project = db.projects.find((p) => p.id === projectId)
+  const client = db.prospects.find((p) => p.id === prospectId)
+  return {
+    from,
+    to,
+    timezone: db.user.timezone,
+    currency: db.user.currency,
+    totals: { minutes, billableMinutes, nonBillableMinutes: minutes - billableMinutes, amount: Math.round(entries.reduce((n, l) => n + l.amount, 0) * 100) / 100, entries: entries.length, days: days.length, activeDays: byDay.filter((d) => d.minutes > 0).length },
+    byProject: [...byProject.values()].sort((a, b) => b.minutes - a.minutes),
+    byTask: [...byTask.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 25),
+    byDay,
+    entries,
+    filters: { projectId: project?.id ?? null, prospectId: client?.id ?? null, billable },
+    project: project ? { id: project.id, name: project.name } : null,
+    client: client ? { id: client.id, name: client.name, company: client.company } : null,
+    freelancer: { name: db.user.name, businessName: db.user.businessName, email: db.user.email },
   }
 }
 
@@ -746,8 +904,50 @@ on('POST', '/auth/demo', () => {
 })
 on('GET', '/auth/me', () => json(db.user))
 on('PATCH', '/auth/me', ({ body }) => {
+  if (body.monthlyIncomeGoal !== undefined && body.monthlyIncomeGoal !== null && !(Number(body.monthlyIncomeGoal) >= 1)) return error(400, 'monthlyIncomeGoal must not be less than 1')
   db.user = { ...db.user, ...(body as object) }
   return json(db.user)
+})
+// Account security (Round 5). The mock's "current password" is "password123"; the demo account is not special here.
+on('POST', '/auth/password', ({ body }) => {
+  if (body.currentPassword !== 'password123') return error(401, 'Your current password is not correct', 'WRONG_PASSWORD')
+  if (String(body.newPassword ?? '').length < 8) return error(400, 'newPassword must be between 8 and 128 characters')
+  if (body.newPassword === body.currentPassword) return error(400, 'Choose a password that is different from the current one')
+  return authResponse()
+})
+on('POST', '/auth/sessions/revoke', () => authResponse())
+on('GET', '/auth/export', () => {
+  const data = { prospects: db.prospects, activities: db.activities, followUps: db.followUps, projects: db.projects, tasks: db.tasks, timeEntries: db.time, invoices: db.invoices, knowledgeDocs: db.docs, conversations: db.conversations, chatMessages: db.messages, memories: db.memories, savedViews: db.views }
+  const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]))
+  return new Response(JSON.stringify({ format: 'freelancepilot-export', version: 1, exportedAt: iso(), user: db.user, counts, data }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="freelancepilot-export-${today()}.json"` },
+  })
+})
+on('DELETE', '/auth/me', ({ body }) => {
+  if (body.password !== 'password123') return error(401, 'Your current password is not correct', 'WRONG_PASSWORD')
+  db = seed()
+  return json({ ok: true, ragPurged: true })
+})
+on('GET', '/onboarding', () => json(onboarding()))
+on('PATCH', '/onboarding', ({ body }) => {
+  db.onboardingDismissedAt = body.dismissed ? iso() : null
+  return json(onboarding())
+})
+on('GET', '/reports/timesheet', ({ query }) => json(timesheet(query)))
+on('GET', '/reports/timesheet\\.csv', ({ query }) => {
+  const sheet = timesheet(query)
+  const cell = (v: unknown) => (v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
+  const hours = (m: number) => Math.round((m / 60) * 100) / 100
+  const lines = [
+    ['Date', 'Project', 'Client', 'Task', 'Description', 'Hours', 'Billable', `Rate (${sheet.currency})`, `Amount (${sheet.currency})`, 'Invoice'],
+    ...sheet.entries.map((l) => [l.date, l.projectName, l.clientName, l.taskTitle, l.description, hours(l.minutes), l.billable ? 'yes' : 'no', l.billable ? l.rate : null, l.billable ? l.amount : null, l.invoiceNumber]),
+    ['Total', null, null, null, null, hours(sheet.totals.minutes), null, null, sheet.totals.amount, null],
+  ]
+  return new Response('\ufeff' + lines.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n', {
+    status: 200,
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="timesheet-${sheet.from}-to-${sheet.to}.csv"` },
+  })
 })
 
 // Tasks

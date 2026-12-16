@@ -24,7 +24,7 @@ from .proposals import generate_proposal
 from .providers import build_providers
 from .providers.base import Provider
 from .rag.service import RagContext, RagService
-from .security import require_ai_enabled, require_internal_key
+from .security import RequestGuardMiddleware, require_ai_enabled, require_internal_key
 from .timeutil import get_zone, now_in
 from .tools import compact as C
 from .tools.base import ToolContext, UserProfile
@@ -313,6 +313,7 @@ def create_app(settings: Settings | None = None, provider_factory: ProviderFacto
     app.state.providers = None
     app.state.http = None
     app.state.rag = None
+    app.add_middleware(RequestGuardMiddleware, max_bytes=settings.max_request_bytes)
 
     guarded = [Depends(require_internal_key), Depends(require_ai_enabled)]
 
@@ -466,6 +467,17 @@ def create_app(settings: Settings | None = None, provider_factory: ProviderFacto
         async def go() -> dict[str, Any]:
             report = await rag.sync(backend, full=True)
             return {"status": "reindexed", **report.to_api(), "stats": rag.stats(report.user_id)}
+
+        return await _rag_call(go())
+
+    @app.post("/v1/rag/purge", dependencies=keyed)
+    async def rag_purge(body: RagTokenIn, request: Request) -> dict[str, Any]:
+        """Account deletion: drop everything indexed for the token's user (called before the user is deleted)."""
+        rag = _rag(request)
+        backend = _backend(request, body.userToken)
+
+        async def go() -> dict[str, Any]:
+            return {"status": "purged", **await rag.purge(backend)}
 
         return await _rag_call(go())
 

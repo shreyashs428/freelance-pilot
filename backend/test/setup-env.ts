@@ -10,3 +10,4 @@ process.env.ALLOW_DEMO = 'true';
 // Nothing listens on port 9 (discard): the AI service is "down" unless a test points elsewhere.
 process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';
 process.env.AI_SERVICE_KEY = 'test-internal-key';
+process.env.AI_RATE_LIMIT = '100000';

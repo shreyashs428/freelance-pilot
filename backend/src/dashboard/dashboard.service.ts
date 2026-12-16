@@ -16,6 +16,8 @@ import { TasksService, type TaskView } from '../tasks/tasks.service';
 import { entryMinutes } from '../time-entries/time-math';
 import { TimeEntry } from '../time-entries/time-entry.entity';
 import type { User } from '../users/user.entity';
+import { Invoice } from '../invoices/invoice.entity';
+import { incomeGoal, type IncomeGoalView } from './income-goal';
 
 export interface DashboardView {
   tasks: { total: number; open: number; dueToday: number; overdue: number; completedThisWeek: number };
@@ -42,6 +44,8 @@ export interface DashboardView {
     unbilledAmount: number;
     unbilledMinutes: number;
   };
+  /** Round 5: monthly income goal pacing (null when no goal is set). */
+  goal: IncomeGoalView | null;
   todayTasks: TaskView[];
   recentActivity: (ActivityView & { prospectName: string })[];
 }
@@ -68,7 +72,7 @@ export class DashboardService {
     const days = lastNDays(clock.today, 7);
     const timeWindowStart = new Date(Math.min(startOfLocalDay(days[0], clock.tz).getTime(), clock.startOfWeek.getTime())).toISOString();
 
-    const [tasks, prospects, pendingFollowUps, entries, projects, recent] = await Promise.all([
+    const [tasks, prospects, pendingFollowUps, entries, projects, recent, sentInvoices] = await Promise.all([
       m.find(Task, { where: { userId, parentId: IsNull() } }),
       m.find(Prospect, { where: { userId } }),
       m.find(FollowUp, { where: { userId, done: false }, order: { dueAt: 'ASC', createdAt: 'ASC' } }),
@@ -78,6 +82,7 @@ export class DashboardService {
         .getMany(),
       m.find(Project, { select: { id: true, hourlyRate: true }, where: { userId } }),
       m.find(Activity, { where: { userId }, order: { occurredAt: 'DESC', createdAt: 'DESC' }, take: 8 }),
+      user.monthlyIncomeGoal ? m.find(Invoice, { select: { id: true, total: true, dueDate: true }, where: { userId, status: 'sent' } }) : Promise.resolve([]),
     ]);
 
     // ---- tasks
@@ -184,6 +189,13 @@ export class DashboardService {
         unbilledAmount: billing.unbilled.amount,
         unbilledMinutes: billing.unbilled.minutes,
       },
+      goal: incomeGoal({
+        target: user.monthlyIncomeGoal,
+        today: clock.today,
+        collected: billing.paidThisMonth,
+        outstandingInvoices: sentInvoices.map((i) => ({ total: Number(i.total), dueDate: i.dueDate })),
+        openDeals: active.map((p) => ({ value: Number(p.value), probability: Number(p.probability), expectedCloseDate: p.expectedCloseDate ?? null })),
+      }),
       todayTasks,
       recentActivity: recent.map((a) => ({ ...toActivityView(a), prospectName: prospectNames.get(a.prospectId) ?? '' })),
     };

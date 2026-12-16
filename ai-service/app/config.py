@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     tool_timeout_seconds: float = 15.0
     provider_timeout_seconds: float = 120.0
     request_timeout_seconds: float = 300.0
+    #: Largest request body accepted (bytes). The backend sends at most a conversation's recent history,
+    #: so anything bigger is a bug or abuse and is answered with 413 before it is parsed.
+    max_request_bytes: int = Field(default=2_000_000, ge=10_000, le=50_000_000)
     heartbeat_seconds: float = 15.0
     backend_timeout_seconds: float = 12.0
 

@@ -44,6 +44,7 @@ export const routes: RouteObject[] = [
       { path: 'projects', lazy: page(() => import('@/features/projects/projects-page')) },
       { path: 'projects/:id', lazy: page(() => import('@/features/projects/project-detail-page')) },
       { path: 'time', lazy: page(() => import('@/features/time/time-page')) },
+      { path: 'timesheet', lazy: page(() => import('@/features/reports/timesheet-page')) },
       { path: 'invoices', lazy: page(() => import('@/features/invoices/invoices-page')) },
       { path: 'invoices/:id', lazy: page(() => import('@/features/invoices/invoice-detail-page')) },
       { path: 'knowledge', lazy: page(() => import('@/features/knowledge/knowledge-page')) },

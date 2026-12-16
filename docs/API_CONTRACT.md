@@ -522,3 +522,76 @@ GeneratedProposal {
 ### Frontend behaviour
 - `/pipeline` (`G L`): window tabs 3/6/12 months (`?months=`), KPIs, funnel, stage velocity, forecast chart, sources, lost reasons, going-cold list.
 - Prospects page: "Going cold" filter (`?stale=true`), duplicates banner with a merge dialog, Import/Export menu (also on Tasks). Prospect page: expected close date, days in stage, stale badge, Templates dialog, "Write proposal" (AI only) and "Merge duplicate…".
+
+## Production readiness and finish (Round 5)
+
+### Entities
+```ts
+// User gains (PATCH /api/auth/me accepts it; null clears it):
+User { ..., monthlyIncomeGoal: number|null /* 1 – 100,000,000, rounded to cents */ }
+// Stored only (not returned): sessionVersion (int, bumped on password change / sign out everywhere),
+// onboardingDismissedAt (ISO|null). Access tokens carry `sv`; a token whose sv differs → 401.
+
+// DashboardData gains:
+DashboardData { ..., goal: IncomeGoal|null /* null when no goal is set */ }
+IncomeGoal {
+  month: 'YYYY-MM', target,
+  collected,         // invoices paid this month
+  invoicedDue,       // sent/overdue invoices due by month end (incl. already overdue)
+  pipelineWeighted,  // value × probability of open deals with expectedCloseDate ≤ month end
+  projected,         // collected + invoicedDue + pipelineWeighted
+  progress,          // collected / target, percent (1 decimal, may exceed 100)
+  expectedProgress,  // share of the month elapsed, percent
+  remaining, daysLeft /* incl. today, ≥ 1 */, neededPerDay,
+  status: 'reached'|'on_track'|'behind'   // reached: collected ≥ target; on_track: projected ≥ target; else behind
+}
+
+Onboarding {
+  steps: { id: 'profile'|'prospect'|'project'|'task'|'time'|'invoice'|'knowledge'|'goal'|'copilot', title, description, done, href }[],
+  completed, total, progress /* 0-100 */, allDone, dismissed
+}
+// 'copilot' is only listed when AI is enabled. 'profile' is done when businessName or paymentInstructions is set, or hourlyRate ≠ 50.
+
+Timesheet {
+  from, to /* 'YYYY-MM-DD', inclusive */, timezone, currency,
+  totals: { minutes, billableMinutes, nonBillableMinutes, amount /* billable only */, entries, days, activeDays },
+  byProject: { projectId|null, projectName|null, color|null, clientName|null, minutes, billableMinutes, amount, entries }[], // most minutes first
+  byTask: { taskId|null, taskTitle|null, projectName|null, minutes }[],   // top 25
+  byDay: { date, minutes, billableMinutes }[],                           // every day in the range
+  entries: { id, date, startedAt, endedAt, minutes, description|null, taskId|null, taskTitle|null, projectId|null,
+             projectName|null, clientName|null, billable, rate /* project rate, else the user's */, amount, invoiceNumber|null }[],
+  filters: { projectId|null, prospectId|null, billable: 'all'|'billable'|'non_billable' },
+  project: { id, name }|null, client: { id, name, company|null }|null,
+  freelancer: { name, businessName|null, email }
+}
+
+AccountExport {
+  format: 'freelancepilot-export', version: 1, exportedAt: ISO, user: User, counts: Record<collection, number>,
+  data: { prospects, activities, followUps, projects, tasks, timeEntries, invoices, invoiceItems, knowledgeDocs,
+          conversations, chatMessages, memories, savedViews }   // rows as stored, without userId
+}
+```
+
+### Routes
+- `POST /api/auth/password` `{ currentPassword (1-128), newPassword (8-128) }` → `{ accessToken, user }`. Every other session is signed out (the returned token is the only valid one). `401 WRONG_PASSWORD` for a wrong current password, `400` when the new password equals the old one, `403` for the demo account. Same rate limit as login.
+- `POST /api/auth/sessions/revoke` → `{ accessToken, user }`: signs out all other devices.
+- `GET /api/auth/export` → `AccountExport` with `Content-Disposition: attachment; filename="freelancepilot-export-YYYY-MM-DD.json"`.
+- `DELETE /api/auth/me` `{ password }` → `{ ok: true, ragPurged: boolean }`. Deletes the account and every row it owns (no tombstones kept) and asks the AI service to purge its search index (`ragPurged` false when the AI service was unreachable; the index is per user and is never served to anyone else). `401 WRONG_PASSWORD`, `403` for the demo account.
+- `GET /api/onboarding` → `Onboarding`; `PATCH /api/onboarding` `{ dismissed: boolean }` → `Onboarding`.
+- `GET /api/reports/timesheet?from=&to=&projectId=&prospectId=&billable=all|billable|non_billable` → `Timesheet`. Defaults to the current week (Monday start, user's timezone). Only finished entries count. `prospectId` matches projects of that client and tasks linked to it. `400` when `to < from` or the range is over 366 days; `404` for a project/client that isn't the user's.
+- `GET /api/reports/timesheet.csv` (same query) → `text/csv` with a BOM, `filename="timesheet-FROM-to-TO.csv"`. Columns: `Date, Project, Client, Task, Description, Hours, Billable, Rate (CUR), Amount (CUR), Invoice`, then a `Total` row.
+- **AI rate limit**: `POST /api/ai/chat`, `/ai/insights/prospect/:id`, `/ai/briefing`, `/ai/tasks/:id/breakdown`, `/ai/draft-email` and `/ai/proposals` allow `AI_RATE_LIMIT` (default 30) requests per minute per account. Responses carry `X-RateLimit-Remaining-AI`; above the limit → `429 { error: 'AI_RATE_LIMITED', message }` with `Retry-After` (seconds).
+- `TRUST_PROXY` (default `loopback`) sets Express `trust proxy`, so per-IP limits see real client addresses behind a reverse proxy.
+
+### AI service
+- `POST /v1/rag/purge` `{ userToken }` (keyed) → `{ status: 'purged', chunks: number }`: cancels pending syncs and removes the user's chunks and cached results.
+- Requests larger than `MAX_REQUEST_BYTES` (default 2,000,000) → `413 { detail: { error: 'PAYLOAD_TOO_LARGE', message } }`, checked from `Content-Length` and, for bodies without one, while reading.
+- Every response gets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and (unless already set) `Cache-Control: no-store`.
+- New agent tool — read: `get_timesheet { from?, to?, projectId?, prospectId?, billable? }` (hours by project and task, link `/timesheet`). `get_dashboard` results mention the income goal and its status. Evals: 62 scenarios.
+
+### Frontend behaviour
+- `/timesheet` (Time page → "Timesheet", command palette "Open timesheet"): period presets or a custom range, client/project and billable filters kept in the URL (`?range=last_month&projectId=…&billable=billable`), totals, entries grouped by day, by project, by day; Print (print layout with the freelancer's details) and Download CSV.
+- Dashboard: "Getting started" checklist for new accounts (hide it there or toggle it in Settings), "Monthly income goal" card (paid / invoiced / likely bars with a pace marker).
+- Settings: Account & security (change password with a strength meter, sign out other devices, export all data, delete account behind typing DELETE + password), Monthly income goal (`/settings#goal` focuses it), Getting started toggle.
+- Long lists (prospects table, invoices, knowledge) render 50–100 rows at a time with "Show more" / "Show all".
+- Screen readers hear the new page title after each navigation; the built `index.html` carries a Content-Security-Policy meta tag (script hashes computed at build time; set `VITE_CSP=off` to skip it).

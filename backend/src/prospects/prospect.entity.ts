@@ -3,6 +3,7 @@ import { OwnedTimestampedRow } from '../common/database/base.entity';
 import type { ProspectSource, ProspectStage } from '../common/enums';
 
 @Entity('prospects')
+@Index(['userId', 'expectedCloseDate'])
 @Index(['userId', 'stage', 'position'])
 export class Prospect extends OwnedTimestampedRow {
   @Column({ type: 'varchar', length: 200 })

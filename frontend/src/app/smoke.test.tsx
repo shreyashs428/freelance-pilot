@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '@/lib/query-client'
 import { mockFetch } from '@/mocks/server'
 import { useAuthStore } from '@/stores/auth'
+import { auditAccessibleNames, auditHeadings } from '@/test/a11y'
 import { routes } from './routes'
 
 const ROUTES: [string, RegExp][] = [
@@ -21,6 +22,8 @@ const ROUTES: [string, RegExp][] = [
   ['/projects', /^projects$/i],
   ['/projects/pr1', /lattice dashboard v2/i],
   ['/time', /time/i],
+  ['/timesheet', /^timesheet$/i],
+  ['/timesheet?range=last_month&billable=billable', /^timesheet$/i],
   ['/invoices', /^invoices$/i],
   ['/invoices/i4', /^INV-\d{4}-0004$/],
   ['/knowledge', /knowledge/i],
@@ -37,7 +40,7 @@ describe('route smoke test (mock API)', () => {
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args)
     })
-    useAuthStore.getState().setAuth('mock-token', { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, createdAt: '2026-01-01T00:00:00Z' })
+    useAuthStore.getState().setAuth('mock-token', { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, monthlyIncomeGoal: null, createdAt: '2026-01-01T00:00:00Z' })
   })
   afterAll(() => {
     vi.unstubAllGlobals()
@@ -59,6 +62,9 @@ describe('route smoke test (mock API)', () => {
     // Give queries a moment to resolve and re-render with data.
     await new Promise((r) => setTimeout(r, 400))
     expect(screen.queryByText('Something went wrong')).not.toBeInTheDocument()
+    // Accessibility audit: every control/graphic is named and the page has a single h1.
+    expect(auditAccessibleNames()).toEqual([])
+    expect(auditHeadings()).toEqual([])
     view.unmount()
     const reactErrors = errors.filter((e) => !String((e as unknown[])[0]).includes('width(0) and height(0)'))
     expect(reactErrors).toEqual([])

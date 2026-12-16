@@ -27,6 +27,7 @@ export const DEMO_BILLING = {
   paymentInstructions: 'Bank transfer to Rivera Digital Studio\nIBAN on request · Please quote the invoice number',
   defaultTaxRate: 0,
   paymentTermsDays: 14,
+  monthlyIncomeGoal: 12000,
 } satisfies Partial<User>
 const now = () => Date.now()
 /** Days from today to the next Friday (today when it is Friday). */
@@ -72,6 +73,8 @@ export interface MockDb {
   views: SavedView[]
   /** Notification ids the user has read. */
   readNotifications: string[]
+  /** Round 5: when the getting-started checklist was hidden. */
+  onboardingDismissedAt?: string | null
   lastSyncedAt: string
 }
 

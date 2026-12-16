@@ -226,7 +226,8 @@
   @apply font-semibold tracking-tight text-fg;
   margin-top: 1.1em;
 }
-.prose-fp h1 {
+.prose-fp h1,
+.prose-fp .md-h1 {
   @apply text-xl;
 }
 .prose-fp h2 {

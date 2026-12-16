@@ -15,6 +15,7 @@ import { CommandPalette } from './command-palette'
 import { GlobalCreateDialogs } from './create-dialogs'
 import { GlobalHotkeys } from './global-hotkeys'
 import { MobileBottomBar, MobileNavDrawer } from './mobile-nav'
+import { RouteAnnouncer } from './route-announcer'
 import { ShortcutsDialog } from './shortcuts-dialog'
 import { Sidebar } from './sidebar'
 import { Topbar } from './topbar'
@@ -107,6 +108,7 @@ export function AppLayout() {
       <GlobalHotkeys />
       <FocusLayer />
       <TaskDeepLink />
+      <RouteAnnouncer />
     </div>
   )
 }

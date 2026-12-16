@@ -31,7 +31,7 @@ export class AuthService {
   ) {}
 
   async issue(user: User): Promise<AuthResponse> {
-    const accessToken = await this.jwt.signAsync({ sub: user.id, email: user.email });
+    const accessToken = await this.jwt.signAsync({ sub: user.id, email: user.email, sv: Number(user.sessionVersion) || 0 });
     return { accessToken, user: UsersService.toView(user) };
   }
 
@@ -73,6 +73,7 @@ export class AuthService {
       if (dto.paymentInstructions !== undefined) u.paymentInstructions = cleanText(dto.paymentInstructions);
       if (dto.defaultTaxRate !== undefined) u.defaultTaxRate = dto.defaultTaxRate;
       if (dto.paymentTermsDays !== undefined) u.paymentTermsDays = dto.paymentTermsDays;
+      if (dto.monthlyIncomeGoal !== undefined) u.monthlyIncomeGoal = dto.monthlyIncomeGoal === null ? null : Math.round(dto.monthlyIncomeGoal * 100) / 100;
       u.updatedAt = new Date().toISOString();
       return m.save(u);
     });

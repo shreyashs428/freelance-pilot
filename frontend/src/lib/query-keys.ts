@@ -1,10 +1,12 @@
-import type { FollowUpStatusFilter, ID, InvoiceFilters, UnbilledFilters, KnowledgeFilters, ProjectStatus, ProspectFilters, TaskFilters, TimeEntryFilters } from '@/types'
+import type { FollowUpStatusFilter, ID, InvoiceFilters, UnbilledFilters, KnowledgeFilters, ProjectStatus, ProspectFilters, TaskFilters, TimeEntryFilters, TimesheetFilters } from '@/types'
 
 /** Centralised TanStack Query keys. Top-level segment = invalidation scope. */
 export const qk = {
   me: ['me'] as const,
   dashboard: ['dashboard'] as const,
   nextActions: ['dashboard', 'next-actions'] as const,
+  // Under `dashboard`: every write that refreshes the dashboard also re-derives the checklist.
+  onboarding: ['dashboard', 'onboarding'] as const,
   tasks: (f: TaskFilters = {}) => ['tasks', f] as const,
   task: (id: ID) => ['task', id] as const,
   prospects: (f: ProspectFilters = {}) => ['prospects', f] as const,
@@ -18,6 +20,7 @@ export const qk = {
   projects: (f: { status?: ProjectStatus } = {}) => ['projects', f] as const,
   project: (id: ID) => ['project', id] as const,
   timeEntries: (f: TimeEntryFilters = {}) => ['time-entries', f] as const,
+  timesheet: (f: TimesheetFilters = {}) => ['time-entries', 'timesheet', f] as const,
   timer: ['timer'] as const,
   invoices: (f: InvoiceFilters = {}) => ['invoices', f] as const,
   invoice: (id: ID) => ['invoice', id] as const,

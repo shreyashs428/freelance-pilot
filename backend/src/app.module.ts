@@ -21,6 +21,7 @@ import { KnowledgeModule } from './knowledge/knowledge.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ProspectsModule } from './prospects/prospects.module';
+import { ReportsModule } from './reports/reports.module';
 import { SearchModule } from './search/search.module';
 import { TasksModule } from './tasks/tasks.module';
 import { TimeEntriesModule } from './time-entries/time-entries.module';
@@ -59,6 +60,7 @@ import { ViewsModule } from './views/views.module';
     ViewsModule,
     ImportExportModule,
     TemplatesModule,
+    ReportsModule,
     SearchModule,
     KnowledgeModule,
     AiModule,

@@ -1,8 +1,9 @@
 import { AlertCircle, BellRing, CalendarCheck, CalendarDays, CheckCircle2, ChevronDown } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Page, PageHeader } from '@/components/page'
-import { Card, EmptyState, Skeleton } from '@/components/ui'
+import { buttonClasses, Card, EmptyState, Skeleton } from '@/components/ui'
 import { useFollowUps } from '@/features/prospects/hooks'
 import { dayDiff } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -50,7 +51,16 @@ export default function FollowUpsPage() {
         </div>
       ) : pending === 0 && groups.done.length === 0 ? (
         <Card>
-          <EmptyState icon={<BellRing />} title="No follow-ups yet" description="Schedule follow-ups from any prospect page — they’ll show up here." />
+          <EmptyState
+            icon={<BellRing />}
+            title="No follow-ups yet"
+            description="Open a prospect and schedule a follow-up. Due ones show up here, on the dashboard and in your notifications."
+            action={
+              <Link to="/prospects" className={buttonClasses('secondary', 'sm')}>
+                Go to prospects
+              </Link>
+            }
+          />
         </Card>
       ) : (
         <div className="space-y-4">

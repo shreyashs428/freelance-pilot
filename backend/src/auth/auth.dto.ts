@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsInt, IsNumber, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEmail, IsInt, IsNumber, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { IsOptionalNotNull, IsTimezone, Trim } from '../common/validation/validators';
 
 const lowerTrim = Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value));
@@ -15,6 +15,19 @@ export class RegisterDto {
 export class LoginDto {
   @ApiProperty() @lowerTrim @IsEmail({}, { message: 'email must be a valid email address' }) @MaxLength(254) email: string;
   @ApiProperty() @IsString() @Length(1, 128) password: string;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty() @IsString() @Length(1, 128) currentPassword: string;
+  @ApiProperty({ minLength: 8 }) @IsString() @Length(8, 128, { message: 'newPassword must be between 8 and 128 characters' }) newPassword: string;
+}
+
+export class DeleteAccountDto {
+  @ApiProperty({ description: 'Current password, to confirm' }) @IsString() @Length(1, 128) password: string;
+}
+
+export class OnboardingDto {
+  @ApiProperty({ description: 'Hide (true) or show again (false) the getting-started checklist' }) @IsBoolean() dismissed: boolean;
 }
 
 export class UpdateMeDto {
@@ -33,4 +46,10 @@ export class UpdateMeDto {
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(2000) paymentInstructions?: string | null;
   @ApiPropertyOptional({ description: 'Percent, 0-100' }) @IsOptionalNotNull() @IsNumber({ allowNaN: false, allowInfinity: false }) @Min(0) @Max(100) defaultTaxRate?: number;
   @ApiPropertyOptional({ description: 'Days until due, 0-365' }) @IsOptionalNotNull() @IsInt() @Min(0) @Max(365) paymentTermsDays?: number;
+  @ApiPropertyOptional({ nullable: true, description: 'Monthly income target in your currency; null removes it' })
+  @IsOptional()
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(1)
+  @Max(100_000_000)
+  monthlyIncomeGoal?: number | null;
 }

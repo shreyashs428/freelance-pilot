@@ -45,4 +45,17 @@ export class User extends BaseRow {
   /** Days between issue and due date on new invoices. */
   @Column({ type: 'integer', default: 14 })
   paymentTermsDays: number;
+
+  // ---- Round 5
+  /** Bumped on password change / "sign out everywhere": tokens carrying an older `sv` claim are rejected. */
+  @Column({ type: 'integer', default: 0 })
+  sessionVersion: number;
+
+  /** Monthly income target in the user's currency (null = no goal). */
+  @Column({ type: 'real', nullable: true })
+  monthlyIncomeGoal: number | null;
+
+  /** Set when the user hides the getting-started checklist. */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  onboardingDismissedAt: string | null;
 }

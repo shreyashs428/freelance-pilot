@@ -4,6 +4,7 @@ import type { KnowledgeKind } from '../common/enums';
 import { Project } from '../projects/project.entity';
 import { Prospect } from '../prospects/prospect.entity';
 
+@Index(['userId', 'updatedAt'])
 @Entity('knowledge_docs')
 export class KnowledgeDoc extends OwnedTimestampedRow {
   @Column({ type: 'varchar', length: 200 })

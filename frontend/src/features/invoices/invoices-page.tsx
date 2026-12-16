@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Page, PageHeader } from '@/components/page'
+import { ShowMore } from '@/components/show-more'
+import { useProgressiveList } from '@/hooks/use-progressive-list'
 import { Button, Card, CardHeader, EmptyState, Input, Skeleton, Tabs } from '@/components/ui'
 import { StatCard } from '@/features/dashboard/stat-card'
 import { formatCurrency, formatDue, formatDuration, formatShortDate } from '@/lib/format'
@@ -146,6 +148,7 @@ export default function InvoicesPage() {
   const all = useMemo(() => invoices.data ?? [], [invoices.data])
   const needle = q.trim().toLowerCase()
   const list = all.filter((i) => matchesTab(i, tab) && (!needle || [i.number, i.clientName, i.clientCompany, i.projectName].some((f) => f?.toLowerCase().includes(needle))))
+  const page = useProgressiveList(list, { resetKey: `${tab}:${needle}` })
   const counts = Object.fromEntries(TABS.map((t) => [t, all.filter((i) => matchesTab(i, t)).length])) as Record<Tab, number>
 
   return (
@@ -200,12 +203,13 @@ export default function InvoicesPage() {
               ) : (
                 <ul className="divide-y divide-border">
                   <AnimatePresence initial={false}>
-                    {list.map((inv, i) => (
+                    {page.visible.map((inv, i) => (
                       <InvoiceRow key={inv.id} inv={inv} index={i} />
                     ))}
                   </AnimatePresence>
                 </ul>
               )}
+              <ShowMore list={page} noun="invoices" className="border-t border-border" />
             </Card>
             {list.length > 0 && (
               <p className="px-1 text-xs text-fg-subtle tabular">

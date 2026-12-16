@@ -132,6 +132,21 @@ class RagService:
         self._pending[user_id] = asyncio.create_task(run())
         return "scheduled"
 
+    async def purge(self, backend: BackendClient) -> dict[str, Any]:
+        """Removes the user's whole index (chunks, vectors, state), pending syncs and cached results."""
+        uid = await self.user_id(backend)
+        task = self._pending.pop(uid, None)
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+        chunks = self.store.count_chunks(uid)
+        self.store.clear_user(uid)
+        self.results_cache.clear_user(uid)
+        self._users = {k: v for k, v in self._users.items() if v[0] != uid}
+        log.info("purged the retrieval index of user %s (%d chunks)", uid[:8], chunks)
+        return {"chunks": chunks}
+
     # ------------------------------------------------------------------ search
     async def search(
         self,

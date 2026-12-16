@@ -83,6 +83,10 @@ import type {
   TemplateList,
   RenderedTemplate,
   GeneratedProposal,
+  Onboarding,
+  Timesheet,
+  TimesheetFilters,
+  AccountExport,
 } from '@/types'
 
 export const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`
@@ -256,8 +260,28 @@ export const api = {
       post<AuthResponse>('/auth/register', body, { auth: false }),
     demo: () => post<AuthResponse>('/auth/demo', undefined, { auth: false }),
     me: () => get<User>('/auth/me'),
-    updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone'> & BillingProfile>) =>
+    updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone' | 'monthlyIncomeGoal'> & BillingProfile>) =>
       patch<User>('/auth/me', body),
+    /** Signs out every other session; returns a fresh token for this one. */
+    changePassword: (body: { currentPassword: string; newPassword: string }) => post<AuthResponse>('/auth/password', body),
+    revokeSessions: () => post<AuthResponse>('/auth/sessions/revoke'),
+    exportData: () => get<AccountExport>('/auth/export'),
+    deleteAccount: (password: string) => del<{ ok: true; ragPurged: boolean }>('/auth/me', { body: { password } }),
+  },
+
+  onboarding: {
+    get: () => get<Onboarding>('/onboarding'),
+    setDismissed: (dismissed: boolean) => patch<Onboarding>('/onboarding', { dismissed }),
+  },
+
+  reports: {
+    timesheet: (filters: TimesheetFilters = {}) => get<Timesheet>('/reports/timesheet', { query: { ...filters } }),
+    timesheetCsv: async (filters: TimesheetFilters = {}) => {
+      const res = await rawRequest('GET', '/reports/timesheet.csv', { query: { ...filters }, headers: { Accept: 'text/csv' } })
+      const disposition = res.headers.get('Content-Disposition') ?? ''
+      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'timesheet.csv'
+      return { filename, blob: await res.blob() }
+    },
   },
 
   tasks: {

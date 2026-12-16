@@ -57,5 +57,8 @@
   {"id": "duplicates", "message": "Do I have any duplicate leads in my CRM?", "tools": ["find_duplicate_prospects"], "plan": false},
   {"id": "merge", "message": "Merge the two Sarah Chen records into one", "tools": ["merge_prospects", "find_duplicate_prospects"], "plan": false},
   {"id": "write-proposal", "message": "Write a proposal for Bloom Studio for the website redesign", "tools": ["generate_proposal", "list_prospects"], "plan": false},
-  {"id": "use-template", "message": "Fill in my kickoff welcome template for Northwind", "tools": ["render_template", "list_templates"], "plan": false}
+  {"id": "use-template", "message": "Fill in my kickoff welcome template for Northwind", "tools": ["render_template", "list_templates"], "plan": false},
+  {"id": "timesheet-last-month", "message": "How many hours did I work for Acme last month?", "tools": ["get_timesheet"], "plan": false},
+  {"id": "timesheet-week-billable", "message": "Give me my timesheet for this week with billable hours per project", "tools": ["get_timesheet"], "plan": false},
+  {"id": "income-goal", "message": "Am I on track for my income goal this month?", "tools": ["get_dashboard"], "plan": false}
 ]

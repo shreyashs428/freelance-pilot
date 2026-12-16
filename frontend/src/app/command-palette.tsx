@@ -19,6 +19,7 @@ import {
   UserPlus,
   UserRound,
   Keyboard,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -217,6 +218,9 @@ export function CommandPalette() {
                 </Item>
               )
             })}
+            <Item value="timesheet report hours client export csv" icon={<FileSpreadsheet />} onSelect={() => run(() => navigate('/timesheet'))}>
+              Open timesheet
+            </Item>
           </Command.Group>
         </Command.List>
         <div className="flex items-center gap-3 border-t border-border px-4 py-2 text-[11px] text-fg-subtle">

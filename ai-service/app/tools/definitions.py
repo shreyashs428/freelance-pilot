@@ -104,7 +104,36 @@ async def get_dashboard(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
         f"{p.get('active', 0)} active deals worth {_money(ctx, p.get('pipelineValue', 0))}, "
         f"{f.get('dueToday', 0) + f.get('overdue', 0)} follow-ups due"
     )
+    goal = d.get("goal") or None
+    if goal:
+        label = {"reached": "goal reached", "on_track": "on track", "behind": "behind"}.get(goal.get("status"), goal.get("status"))
+        summary += f"; income goal {_money(ctx, goal.get('collected', 0))} of {_money(ctx, goal.get('target', 0))} ({label})"
     return ToolOutcome(True, summary, data={"tasks": t, "followUps": {k: f.get(k) for k in ("dueToday", "overdue")}}, model=C.dashboard(d))
+
+
+async def get_timesheet(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    params = _fields(args, "from", "to", "projectId", "prospectId", "billable")
+    sheet = await ctx.backend.get("/reports/timesheet", **params) or {}
+    totals = sheet.get("totals") or {}
+    minutes = int(totals.get("minutes") or 0)
+    scope = (sheet.get("project") or {}).get("name") or ((sheet.get("client") or {}).get("company") or (sheet.get("client") or {}).get("name"))
+    period = f"{sheet.get('from')} to {sheet.get('to')}"
+    if not minutes:
+        summary = f"No finished time between {period}" + (f" for {_q(scope)}" if scope else "")
+    else:
+        summary = (f"{minutes / 60:.1f}h tracked {period}" + (f" for {_q(scope)}" if scope else "")
+                   + f" ({int(totals.get('billableMinutes') or 0) / 60:.1f}h billable, {_money(ctx, totals.get('amount', 0))})")
+    model = _without_none({
+        "from": sheet.get("from"), "to": sheet.get("to"), "project": scope, "totals": totals,
+        "byProject": [_without_none({"project": p.get("projectName") or "No project", "client": p.get("clientName"), "hours": round(int(p.get("minutes") or 0) / 60, 2),
+                                     "billableHours": round(int(p.get("billableMinutes") or 0) / 60, 2), "amount": p.get("amount")})
+                      for p in (sheet.get("byProject") or [])[:12]],
+        "byTask": [_without_none({"task": t.get("taskTitle") or "No task", "project": t.get("projectName"), "hours": round(int(t.get("minutes") or 0) / 60, 2)})
+                   for t in (sheet.get("byTask") or [])[:10]],
+        "activeDays": [{"date": d.get("date"), "hours": round(int(d.get("minutes") or 0) / 60, 2)} for d in sheet.get("byDay") or [] if d.get("minutes")][:31],
+        "link": "/timesheet",
+    })
+    return ToolOutcome(True, summary, data={"minutes": minutes, "amount": totals.get("amount"), "from": sheet.get("from"), "to": sheet.get("to")}, model=model)
 
 
 async def list_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
@@ -1049,6 +1078,16 @@ def build_tools() -> list[Tool]:
                  "projectId": _id("project"),
                  "taskId": _id("task"),
              }), list_time_entries, "read", "Reviewing your time log…", "your time log"),
+        Tool("get_timesheet", "Timesheet for a date range: finished tracked time by project, task and day with billable hours and amounts, "
+             "optionally for one project or client. Use for 'how many hours did I work last week/month', 'hours for Acme in November' "
+             "and before sending a client their hours. Defaults to this week (Monday to Sunday).",
+             _obj({
+                 "from": _date("First day (inclusive)."),
+                 "to": _date("Last day (inclusive); at most 366 days after from."),
+                 "projectId": _id("project"),
+                 "prospectId": _id("client prospect"),
+                 "billable": _enum(["all", "billable", "non_billable"], "Which time to include (default all)."),
+             }), get_timesheet, "read", "Adding up your timesheet…", "your timesheet"),
         Tool("search_knowledge", "Semantic + keyword search over the user's knowledge base: their documents (proposals, contracts/SOWs, rate cards, "
              "case studies, email templates, meeting notes) and CRM history (prospect notes, activity logs, task and project descriptions). "
              "Use it for history, commitments, what was discussed or agreed, prices quoted, terms, and anything inside documents. Returns "

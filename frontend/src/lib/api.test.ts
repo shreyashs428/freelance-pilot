@@ -21,7 +21,7 @@ describe('api layer', () => {
   })
 
   it('attaches the bearer token', async () => {
-    useAuthStore.getState().setAuth('tok', { id: 'u', name: 'A', email: 'a@a.a', hourlyRate: 0, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, createdAt: '' })
+    useAuthStore.getState().setAuth('tok', { id: 'u', name: 'A', email: 'a@a.a', hourlyRate: 0, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, monthlyIncomeGoal: null, createdAt: '' })
     fetchMock.mockResolvedValueOnce(jsonResponse([]))
     await api.tasks.list({ q: 'x' })
     const [url, init] = fetchMock.mock.calls[0]

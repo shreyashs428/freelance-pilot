@@ -152,6 +152,26 @@ export class AiClient {
     }
   }
 
+  /**
+   * Asks the AI service to drop the user's retrieval index (account deletion). Best effort: works with
+   * AI disabled, gives up after 5 s and never throws. Returns whether the index was purged.
+   */
+  async purgeRag(userToken: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/rag/purge`, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ userToken }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      await res.text().catch(() => undefined);
+      return res.ok;
+    } catch (err) {
+      this.logger.debug(`RAG purge failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
   /** Opens the agent SSE stream. Returns the raw response (caller pipes `body`). */
   openStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
     return this.send(path, {

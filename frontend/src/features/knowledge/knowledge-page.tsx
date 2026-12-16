@@ -2,6 +2,8 @@ import { BookOpenText, FlaskConical, FolderKanban, LayoutGrid, List, Plus, Searc
 import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Page, PageHeader } from '@/components/page'
+import { ShowMore } from '@/components/show-more'
+import { useProgressiveList } from '@/hooks/use-progressive-list'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Tabs, Tag } from '@/components/ui'
 import { useAiEnabled } from '@/features/ai/hooks'
@@ -74,6 +76,7 @@ export default function KnowledgePage() {
   const q = useDebounce(qRaw.trim(), 250)
   const filters = useMemo(() => ({ q: q || undefined, kind: kind || undefined }), [q, kind])
   const docs = useKnowledge(filters)
+  const page = useProgressiveList(docs.data ?? [], { pageSize: 48, resetKey: JSON.stringify(filters) })
   const openCreate = useUiStore((s) => s.openCreate)
 
   const set = (k: string, v: string) =>
@@ -151,7 +154,7 @@ export default function KnowledgePage() {
             </Card>
           ) : layout === 'grid' ? (
             <Stagger key={`${q}-${kind}`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {(docs.data ?? []).map((d) => (
+              {page.visible.map((d) => (
                 <StaggerItem key={d.id}>
                   <DocCard d={d} />
                 </StaggerItem>
@@ -160,12 +163,13 @@ export default function KnowledgePage() {
           ) : (
             <Card>
               <ul className="divide-y divide-border">
-                {(docs.data ?? []).map((d) => (
+                {page.visible.map((d) => (
                   <DocRow key={d.id} d={d} />
                 ))}
               </ul>
             </Card>
           )}
+          <ShowMore list={page} pageSize={48} noun="documents" />
         </div>
       )}
     </Page>

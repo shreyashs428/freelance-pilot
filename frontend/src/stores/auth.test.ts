@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { User } from '@/types'
 import { AUTH_STORAGE_KEY, getToken, useAuthStore } from './auth'
 
-const user: User = { id: 'u1', name: 'Alex', email: 'a@b.co', hourlyRate: 90, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, createdAt: '2026-01-01T00:00:00Z' }
+const user: User = { id: 'u1', name: 'Alex', email: 'a@b.co', hourlyRate: 90, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, monthlyIncomeGoal: null, createdAt: '2026-01-01T00:00:00Z' }
 
 describe('auth store', () => {
   beforeEach(() => useAuthStore.getState().logout())

@@ -3,6 +3,7 @@ import { OwnedTimestampedRow } from '../common/database/base.entity';
 import type { ProjectStatus } from '../common/enums';
 import { Prospect } from '../prospects/prospect.entity';
 
+@Index(['userId', 'status'])
 @Entity('projects')
 export class Project extends OwnedTimestampedRow {
   @Column({ type: 'varchar', length: 200 })

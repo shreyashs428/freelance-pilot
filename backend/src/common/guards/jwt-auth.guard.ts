@@ -8,6 +8,13 @@ import { UsersService } from '../../users/users.service';
 export interface JwtPayload {
   sub: string;
   email: string;
+  /** Session version: must equal the user's `sessionVersion` (missing = 0, tokens issued before Round 5). */
+  sv?: number;
+}
+
+/** A token stays valid only until the user changes their password or signs out everywhere. */
+export function sessionIsCurrent(payload: Pick<JwtPayload, 'sv'>, user: { sessionVersion?: number | null }): boolean {
+  return (Number(payload.sv) || 0) === (Number(user.sessionVersion) || 0);
 }
 
 export function bearerToken(header: string | string[] | undefined): string | null {
@@ -39,7 +46,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or expired token');
     }
     const user = payload?.sub ? await this.users.findById(payload.sub) : null;
-    if (!user) throw new UnauthorizedException('Invalid or expired token');
+    if (!user || !sessionIsCurrent(payload, user)) throw new UnauthorizedException('Invalid or expired token');
     req.user = user;
     req.accessToken = token;
     return true;

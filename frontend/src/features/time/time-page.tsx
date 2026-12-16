@@ -1,11 +1,11 @@
-import { ChevronLeft, ChevronRight, Clock, DollarSign, Lock, Play, Plus, ReceiptText, Square, Trash2, Zap } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clock, DollarSign, FileSpreadsheet, Lock, Play, Plus, ReceiptText, Square, Trash2, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
 import { axisProps, ChartTooltip } from '@/components/chart-tooltip'
 import { Page, PageHeader } from '@/components/page'
-import { Badge, Button, Card, CardBody, CardHeader, Dialog, EmptyState, Field, Input, Select, Skeleton, Switch, Tooltip } from '@/components/ui'
+import { Badge, Button, buttonClasses, Card, CardBody, CardHeader, Dialog, EmptyState, Field, Input, Select, Skeleton, Switch, Tooltip } from '@/components/ui'
 import { useProjects } from '@/features/projects/hooks'
 import { useTasks } from '@/features/tasks/hooks'
 import { useNow } from '@/hooks/use-now'
@@ -292,9 +292,14 @@ export default function TimePage() {
         title="Time tracking"
         description="Every billable minute, accounted for."
         actions={
-          <Button variant="secondary" leftIcon={<Plus />} onClick={() => setManualOpen(true)}>
-            Log time
-          </Button>
+          <>
+            <Link to="/timesheet" className={buttonClasses('ghost', 'md')}>
+              <FileSpreadsheet /> Timesheet
+            </Link>
+            <Button variant="secondary" leftIcon={<Plus />} onClick={() => setManualOpen(true)}>
+              Log time
+            </Button>
+          </>
         }
       />
       <div className="space-y-4">
@@ -374,7 +379,7 @@ export default function TimePage() {
           <Skeleton className="h-60 rounded-xl" />
         ) : grouped.length === 0 ? (
           <Card>
-            <EmptyState icon={<Clock />} title="No time this week" description="Start the timer above or log time manually." />
+            <EmptyState icon={<Clock />} title="No time this week" description="Start the timer above (or press S anywhere) or log time manually. Billable entries flow straight into invoices and the timesheet." />
           </Card>
         ) : (
           grouped.map(([day, items], i) => (
