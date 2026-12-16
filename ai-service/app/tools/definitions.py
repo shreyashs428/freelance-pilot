@@ -152,6 +152,10 @@ async def get_timesheet(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
 
 async def list_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     params = _fields(args, "status", "priority", "projectId", "prospectId", "parentId", "q", "due", "includeDone")
+    # The backend lists done tasks unless told otherwise; this tool leaves them out unless asked
+    # (its description says so), or unless the model asked for done ones by status.
+    if "includeDone" not in params and params.get("status") != "done":
+        params["includeDone"] = False
     tasks = await ctx.backend.get("/tasks", **params)
     tasks = tasks or []
     summary = f"Found {_plural(len(tasks), 'task')}" if tasks else "No tasks matched"
@@ -706,19 +710,31 @@ async def get_receivables(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome
     summary = summary or {}
     open_invoices = open_invoices or []
     outstanding = float(summary.get("outstanding") or 0)
+    text = "Nobody owes you money right now"
     if outstanding:
         cur = summary.get("currency")
         text = f"{_money(ctx, outstanding, cur)} outstanding across {_plural(int(summary.get('outstandingCount') or 0), 'invoice')}"
         if summary.get("overdue"):
             text += f" ({_money(ctx, summary['overdue'], cur)} overdue)"
-    else:
-        text = "Nobody owes you money right now"
+    others = [o for o in summary.get("otherCurrencies") or [] if float(o.get("outstanding") or 0)]
+    if others:
+        # Invoices in another currency are kept out of the headline figures, but they are still owed.
+        parts = []
+        for o in others:
+            part = f"{_money(ctx, o['outstanding'], o.get('currency'))} across {_plural(int(o.get('invoiceCount') or 0), 'invoice')}"
+            if o.get("overdue"):
+                part += f" ({_money(ctx, o['overdue'], o.get('currency'))} overdue)"
+            parts.append(part)
+        other_text = ", ".join(parts)
+        text = f"{text}, plus {other_text}" if outstanding else f"{other_text} outstanding"
     unbilled = summary.get("unbilled") or {}
     if unbilled.get("amount"):
         text += f"; {_money(ctx, unbilled['amount'])} of time not invoiced yet"
     data = {
         "outstanding": summary.get("outstanding"),
         "overdue": summary.get("overdue"),
+        "currency": summary.get("currency"),
+        "otherCurrencies": [{"currency": o.get("currency"), "outstanding": o.get("outstanding"), "overdue": o.get("overdue")} for o in others],
         "clients": [{"name": c.get("clientCompany") or c.get("clientName"), "outstanding": c.get("outstanding"), "overdue": c.get("overdue")}
                     for c in (summary.get("byClient") or [])[:8]],
     }

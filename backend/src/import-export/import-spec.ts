@@ -1,5 +1,6 @@
 import { PROSPECT_SOURCES, PROSPECT_STAGES, TASK_PRIORITIES, TASK_STATUSES } from '../common/enums';
 import { isDateString, localDate } from '../common/utils/time';
+import type { RecurrenceInput } from '../tasks/recurrence';
 
 /**
  * Column specs, header auto-mapping and value normalisation for CSV import (pure).
@@ -11,7 +12,7 @@ import { isDateString, localDate } from '../common/utils/time';
 export const IMPORT_ENTITIES = ['prospects', 'tasks'] as const;
 export type ImportEntity = (typeof IMPORT_ENTITIES)[number];
 
-export type FieldKind = 'text' | 'longtext' | 'email' | 'money' | 'percent' | 'minutes' | 'date' | 'enum' | 'tags' | 'ref';
+export type FieldKind = 'text' | 'longtext' | 'email' | 'money' | 'percent' | 'minutes' | 'date' | 'enum' | 'tags' | 'ref' | 'recurrence';
 
 export interface FieldSpec {
   key: string;
@@ -78,6 +79,9 @@ export const TASK_FIELDS: FieldSpec[] = [
   { key: 'project', label: 'Project', kind: 'ref', synonyms: ['project', 'project name'] },
   { key: 'prospect', label: 'Prospect', kind: 'ref', synonyms: ['prospect', 'client', 'customer', 'account'] },
   { key: 'tags', label: 'Tags', kind: 'tags', synonyms: ['tags', 'labels', 'tag'] },
+  // The export's "Repeats" (`describeRecurrence`) and "Completed at" columns, so an export re-imports as it was.
+  { key: 'recurrence', label: 'Repeats', kind: 'recurrence', synonyms: ['repeats', 'repeat', 'recurrence', 'recurring', 'frequency', 'repeat rule'] },
+  { key: 'completedAt', label: 'Completed at', kind: 'date', synonyms: ['completed at', 'completed on', 'completion date', 'date completed', 'done at', 'finished at', 'finished on'] },
   { key: 'description', label: 'Description', kind: 'longtext', synonyms: ['description', 'notes', 'details', 'body'] },
 ];
 
@@ -219,6 +223,42 @@ export function parseTags(raw: string): string[] {
     .filter(Boolean);
 }
 
+const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+const FREQ_OF: Record<string, RecurrenceInput['freq']> = { day: 'daily', week: 'weekly', month: 'monthly' };
+
+/**
+ * Reads a repeat rule written the way the export writes it (`describeRecurrence`): "Daily", "Weekly",
+ * "Monthly", "Every 2 weeks", "… on Mon, Thu", "… on day 15", "… until 2027-06-30". Weekday names may
+ * be written out ("Monday") and the separators may be "," / "&" / "and". Null when unreadable.
+ */
+export function parseRecurrence(raw: string): RecurrenceInput | null {
+  const s = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  const m = /^(?:(daily|weekly|monthly)|every (?:(\d{1,3}) )?(day|week|month)s?)(?: on (?:day (\d{1,2})|([a-z ,&]+?)))?(?: until (\S+))?$/.exec(s);
+  if (!m) return null;
+  const freq = m[1] ? ({ daily: 'daily', weekly: 'weekly', monthly: 'monthly' } as const)[m[1] as 'daily'] : FREQ_OF[m[3]];
+  const interval = m[2] ? Number(m[2]) : 1;
+  if (interval < 1 || interval > 365) return null;
+  const rule: RecurrenceInput = { freq, interval };
+  if (m[4] !== undefined) {
+    const day = Number(m[4]);
+    if (freq !== 'monthly' || day < 1 || day > 31) return null;
+    rule.monthDay = day;
+  }
+  if (m[5] !== undefined) {
+    if (freq !== 'weekly') return null;
+    const names = m[5].split(/\s*(?:,|&|\band\b)\s*/).map((w) => w.trim()).filter(Boolean);
+    // "Mon", "Tues", "Thursday": three or more letters that start the day's name.
+    const days = names.map((w) => WEEKDAYS.findIndex((d) => w.length >= 3 && d.startsWith(w)) + 1);
+    if (!days.length || days.some((d) => d < 1)) return null;
+    rule.weekdays = [...new Set(days)].sort((a, b) => a - b);
+  }
+  if (m[6] !== undefined) {
+    if (!isDateString(m[6])) return null;
+    rule.until = m[6];
+  }
+  return rule;
+}
+
 export interface BuiltRow {
   data: Record<string, unknown>;
   /** Values of `ref` fields (names to resolve), keyed by field. */
@@ -276,7 +316,24 @@ export function buildRow(entity: ImportEntity, headers: string[], cells: string[
       case 'ref':
         out.refs[f.key] = raw;
         break;
+      case 'recurrence': {
+        const rule = parseRecurrence(raw);
+        if (!rule) out.warnings.push(`${f.label} “${raw}” is not a repeat rule; imported as a one-off task`);
+        else out.data[f.key] = rule;
+        break;
+      }
     }
+  }
+  const rule = out.data.recurrence as RecurrenceInput | undefined;
+  const due = out.data.dueDate as string | undefined;
+  if (rule?.until && due && rule.until < due) {
+    // The backend refuses such a rule, which would fail the whole import.
+    out.warnings.push(`Repeats ends on ${rule.until}, before the due date; imported as a one-off task`);
+    delete out.data.recurrence;
+  }
+  if (out.data.completedAt !== undefined && out.data.status !== 'done') {
+    out.warnings.push('Completed at is only kept for tasks with status done; ignored');
+    delete out.data.completedAt;
   }
   return out;
 }

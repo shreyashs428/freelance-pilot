@@ -7,12 +7,13 @@ import { errorMessage } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { ImportDuplicateMode, ImportEntity, ImportPreview, ImportResult, ImportRowStatus } from '@/types'
 import { readTextFile } from './decode'
-import { countOf, ENTITY_LABEL, useImportCommit, useImportPreview } from './hooks'
+import { countOf, ENTITY_LABEL, sampleText, useImportCommit, useImportPreview } from './hooks'
 
 /** Mirrors the backend limit (characters of CSV text; the import routes accept bodies up to 4 MB). */
 export const MAX_CSV_CHARS = 950_000
 
 type Step = 'upload' | 'map' | 'review' | 'done'
+
 const STEPS: { id: Step; label: string }[] = [
   { id: 'upload', label: 'Upload' },
   { id: 'map', label: 'Match columns' },
@@ -300,7 +301,7 @@ export function ImportDialog({ entity, open, onClose }: { entity: ImportEntity; 
                     const sample = preview.rows.find((r) => r.data[f.key] !== undefined && r.data[f.key] !== null && r.data[f.key] !== '')?.data[f.key]
                     return (
                       <motion.div key={f.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 12) * 0.025 } }}>
-                        <Field label={f.label} required={f.required} hint={mapping[f.key] && sample !== undefined ? `e.g. ${Array.isArray(sample) ? sample.join(', ') : String(sample)}` : undefined}>
+                        <Field label={f.label} required={f.required} hint={mapping[f.key] && sample !== undefined ? `e.g. ${sampleText(sample)}` : undefined}>
                           <Select
                             selectSize="sm"
                             value={mapping[f.key] ?? ''}

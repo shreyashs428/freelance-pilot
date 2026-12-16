@@ -1,4 +1,5 @@
-import { buildRow, headerKey, parseDateCell, parseMinutes, parseMoney, suggestMapping, unescapeCell } from './import-spec';
+import { describeRecurrence, normalizeRecurrence, type RecurrenceInput } from '../tasks/recurrence';
+import { buildRow, headerKey, parseDateCell, parseMinutes, parseMoney, parseRecurrence, suggestMapping, unescapeCell } from './import-spec';
 
 describe('import spec', () => {
   it('maps exported headers and common CRM synonyms', () => {
@@ -108,5 +109,40 @@ describe('units in number cells (Round 13)', () => {
     expect(parseMoney('$1.2M')).toBe(1_200_000);
     expect(parseMoney('€ 2,5K')).toBe(2500);
     expect(parseMoney('12 kg')).toBe(12);
+  });
+});
+
+describe('export round trip (Round 14)', () => {
+  it('reads back every repeat rule the export writes', () => {
+    const rules: RecurrenceInput[] = [
+      { freq: 'daily', interval: 1 },
+      { freq: 'daily', interval: 3, until: '2027-01-31' },
+      { freq: 'weekly', interval: 1, weekdays: [1, 2, 3, 4, 5] },
+      { freq: 'weekly', interval: 2, weekdays: [4], until: '2027-06-30' },
+      { freq: 'weekly', interval: 1 },
+      { freq: 'monthly', interval: 1, monthDay: 31 },
+      { freq: 'monthly', interval: 6, monthDay: 1 },
+    ];
+    for (const input of rules) {
+      const rule = normalizeRecurrence(input, '2026-12-21');
+      const parsed = parseRecurrence(describeRecurrence(rule));
+      expect(parsed).not.toBeNull();
+      expect(normalizeRecurrence(parsed!, '2026-12-21')).toEqual(rule);
+    }
+    expect(parseRecurrence('Every week on Tues and Thursday')).toEqual({ freq: 'weekly', interval: 1, weekdays: [2, 4] });
+    expect(parseRecurrence('every 2 months on day 15')).toEqual({ freq: 'monthly', interval: 2, monthDay: 15 });
+    for (const bad of ['', 'Biweekly', 'Weekly on day 3', 'Daily on Mon', 'Monthly on day 32', 'Every 0 days', 'Weekly on Funday', 'Daily until soon'])
+      expect(parseRecurrence(bad)).toBeNull();
+  });
+
+  it('maps the export’s Repeats and Completed at columns and keeps the completion day only for done tasks', () => {
+    const headers = ['Title', 'Status', 'Priority', 'Due date', 'Estimate (min)', 'Project', 'Prospect', 'Tags', 'Repeats', 'Tracked (min)', 'Completed at', 'Created', 'Description'];
+    const mapping = suggestMapping('tasks', headers);
+    expect(mapping).toMatchObject({ recurrence: 'Repeats', completedAt: 'Completed at' });
+    expect(Object.values(mapping)).not.toContain('Created');
+    const done = buildRow('tasks', headers, ['T', 'done', 'medium', '2026-12-01', '', '', '', '', 'Weekly on Mon', '0', '2026-12-02', '2026-11-01', ''], mapping);
+    expect(done.data).toMatchObject({ status: 'done', completedAt: '2026-12-02', recurrence: { freq: 'weekly', interval: 1, weekdays: [1] } });
+    const open = buildRow('tasks', headers, ['T', 'todo', 'medium', '2026-12-01', '', '', '', '', '', '0', '2026-12-02', '2026-11-01', ''], mapping);
+    expect(open.data.completedAt).toBeUndefined();
   });
 });

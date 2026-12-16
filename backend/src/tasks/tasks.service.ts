@@ -208,8 +208,11 @@ export class TasksService {
     return this.db.write(async (m) => this.presentOne(user.id, await this.createIn(m, user, dto), m));
   }
 
-  /** Inserts a task inside an open transaction (also used by CSV import). */
-  async createIn(m: EntityManager, user: User, dto: CreateTaskDto): Promise<Task> {
+  /**
+   * Inserts a task inside an open transaction (also used by CSV import, which may pass the completion
+   * time of a task that is created done, so an export → import round trip keeps it).
+   */
+  async createIn(m: EntityManager, user: User, dto: CreateTaskDto, opts: { completedAt?: string } = {}): Promise<Task> {
     await this.checkLinks(m, user.id, dto);
     if (dto.parentId) await this.checkParent(m, user.id, dto.parentId);
     const status = dto.status ?? 'todo';
@@ -228,7 +231,7 @@ export class TasksService {
       parentId: dto.parentId ?? null,
       tags: normalizeTags(dto.tags),
       position: await this.nextPosition(m, user.id, status, dto.parentId ?? null),
-      completedAt: status === 'done' ? now : null,
+      completedAt: status === 'done' ? (opts.completedAt ?? now) : null,
       recurrence,
       nextOccurrenceId: null,
       createdAt: now,

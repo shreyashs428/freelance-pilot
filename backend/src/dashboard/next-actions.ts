@@ -180,7 +180,8 @@ export function computeNextActions(input: NextActionInput, limit = 8): NextActio
       title: `Finish or reschedule “${t.title}”`,
       reason: `${t.priority[0].toUpperCase()}${t.priority.slice(1)} priority, ${plural(late, 'day')} overdue${t.projectName ? ` on ${t.projectName}` : ''}.`,
       entity: { type: 'task', id: t.id, name: t.title },
-      href: '/tasks',
+      // `?task=<id>` opens that task's drawer, as notifications and calendar items do.
+      href: `/tasks?task=${t.id}`,
       prompt: `My task "${t.title}" is ${plural(late, 'day')} overdue. Help me finish it or pick a realistic new due date.`,
     });
   }

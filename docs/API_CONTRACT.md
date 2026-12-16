@@ -14,7 +14,7 @@ Errors from the backend: `{ "statusCode": 400, "message": "text or string[]", "e
 
 Every `/api` response carries `Cache-Control: no-store` (per-user data must not be cached by browsers or proxies); the chat SSE stream uses `no-cache, no-transform`.
 
-Auth: `Authorization: Bearer <accessToken>` on every `/api` route except `/api/auth/register`, `/api/auth/login`, `/api/health`.
+Auth: `Authorization: Bearer <accessToken>` on every `/api` route except `/api/auth/register`, `/api/auth/login`, `/api/auth/demo`, `/api/health`.
 
 ---
 
@@ -351,7 +351,7 @@ NextAction {
   id: '<kind>:<entityId>', kind: 'stop_long_timer'|'chase_invoice'|'overdue_follow_up'|'overdue_task'|'send_draft_invoice'|'bill_unbilled_time'|'revive_cold_deal'|'project_deadline',
   priority: 'high'|'medium'|'low' /* score ≥70 / ≥50 / else */, score: number /* 0-100 */, title: string, reason: string,
   entity: { type: 'invoice'|'prospect'|'task'|'project'|'time_entry', id, name } | null,
-  href: string /* app route */, prompt: string /* ready-made copilot request */
+  href: string /* app route; tasks use /tasks?task=<id> (Round 14) */, prompt: string /* ready-made copilot request */
 }
 NextActions { generatedAt: ISO, items: NextAction[] /* score desc, one per entity */ }
 
@@ -684,3 +684,14 @@ No response shape changed. Behaviour the services and the web app can rely on:
 - **Saved views** follow the records they filter on: merging a prospect points views filtered on the merged one at the target; deleting a prospect or project removes that filter key from views (other keys stay).
 - **Time entries** keep their project: when a task gets a project, its entries that had none get it too (project totals, `/api/invoices/unbilled` and the timesheet agree); when a task is deleted, its entries keep the task's project (only `taskId` becomes `null`).
 - **Knowledge upload** reads UTF-16 files with a byte-order mark (Excel/Notepad "Unicode") and Windows-1252 files (Excel "CSV", older Notepad) instead of rejecting them. The web app's CSV import reads the same encodings.
+
+## Bug fixes: contracts between the services (Round 14)
+
+Shapes are unchanged except where marked new. What each side can now rely on:
+
+- **CSV export → import round trip.** The task import understands the export's own columns: **Repeats** (new field `recurrence`, kind `recurrence`) reads back every rule the export writes (`Daily`, `Weekly on Mon, Thu`, `Every 2 weeks on Mon until 2027-06-30`, `Monthly on day 31`, …); a cell that is not a repeat rule, or one that ends before the due date, imports a one-off task with a warning. **Completed at** (new field `completedAt`, kind `date`) keeps the completion day for tasks with status `done` (stored at noon in the user's time zone); it is ignored with a warning for other statuses and replaced by the import time when it lies in the future. Both work in `duplicates: 'update'` mode too. Previously every imported done task was completed "now" and its repeat rule was dropped.
+- **`GET /api/dashboard/next-actions`**: `overdue_task` items link to `/tasks?task=<id>` (the task drawer), like notifications and calendar items; they linked to `/tasks`.
+- **Agent tool `list_tasks`** sends `includeDone=false` unless the model passes `includeDone` or asks for `status: 'done'`, as its description always said (the backend includes done tasks by default, so finished work was listed as open).
+- **Agent tool `get_receivables`** reports money owed in other currencies (`otherCurrencies` of `GET /api/invoices/summary`) after the headline figure, or on its own when nothing is owed in the user's currency (it used to answer "Nobody owes you money right now"). The model view gains `otherCurrencies`, and every compact invoice the tools return carries its `currency`.
+- **Chat context.** The web app sends `context.entityType`/`entityId` only when the id is a UUID (a stale link such as `/prospects/abc` or `?task=xyz` made every chat turn fail with `400`), and cuts `context.page` to 300 characters.
+- **Mock server (`VITE_MOCK=true`)** matches the backend with AI off: only routes that call a model (`POST /ai/chat`, `/ai/briefing`, `/ai/draft-email`, `/ai/proposals`, `/ai/insights/prospect/:id`, `/ai/tasks/:id/breakdown`) answer `503 AI_DISABLED`; conversations, feedback, usage, memories and the RAG routes keep working. Its task import keeps the mapped status and priority.

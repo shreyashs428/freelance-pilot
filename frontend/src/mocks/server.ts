@@ -41,7 +41,7 @@ import type {
   TimesheetBillable,
   TimesheetLine,
 } from '@/types'
-import { PROSPECT_STAGES } from '@/types'
+import { PROSPECT_STAGES, TASK_PRIORITIES, TASK_STATUSES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
 import { DEMO_EMAIL } from '@/lib/password'
 import { STAGE_PROBABILITY } from '@/lib/constants'
@@ -616,7 +616,7 @@ function nextActions(): NextAction[] {
   for (const t of db.tasks.filter((t) => !t.parentId && t.status !== 'done' && t.dueDate && t.dueDate < today())) {
     const days = daysBetween(t.dueDate!, today())
     const score = Math.min(85, 55 + days * 3 + (t.priority === 'urgent' ? 10 : t.priority === 'high' ? 5 : 0))
-    out.push({ id: `overdue_task:${t.id}`, kind: 'overdue_task', priority: prio(score), score, title: `Finish or reschedule “${t.title}”`, reason: `${days} ${days === 1 ? 'day' : 'days'} overdue`, entity: { type: 'task', id: t.id, name: t.title }, href: '/tasks', prompt: `Help me deal with my overdue task “${t.title}”: finish it today or suggest a realistic new due date.` })
+    out.push({ id: `overdue_task:${t.id}`, kind: 'overdue_task', priority: prio(score), score, title: `Finish or reschedule “${t.title}”`, reason: `${days} ${days === 1 ? 'day' : 'days'} overdue`, entity: { type: 'task', id: t.id, name: t.title }, href: `/tasks?task=${t.id}`, prompt: `Help me deal with my overdue task “${t.title}”: finish it today or suggest a realistic new due date.` })
   }
   for (const p of db.prospects.filter((p) => !['won', 'lost', 'lead'].includes(p.stage) && p.lastContactedAt && Date.now() - new Date(p.lastContactedAt).getTime() > 10 * DAY)) {
     const days = Math.round((Date.now() - new Date(p.lastContactedAt!).getTime()) / DAY)
@@ -1600,6 +1600,9 @@ on('DELETE', '/knowledge/:id', ({ params }) => {
 
 // AI
 const aiOff = () => error(503, 'AI is not configured', 'AI_DISABLED')
+/** Routes that call a model, and so answer 503 AI_DISABLED when AI is off, as the real backend does. Stored data (conversations,
+ * feedback, usage, memories) and the knowledge base (RAG stats, search, reindex) keep working without a model. */
+const MODEL_ROUTES = /^\/ai\/(chat|briefing|draft-email|proposals|insights\/prospect\/[^/]+|tasks\/[^/]+\/breakdown)$/
 on('GET', '/ai/status', () => json(AI_ENABLED ? { enabled: true, providers: ['mock', 'mock-fallback'], primary: 'mock' } : { enabled: false, providers: [], primary: null }))
 on('GET', '/ai/conversations', () => json([...db.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))))
 on('GET', '/ai/conversations/:id', ({ params }) => {
@@ -1961,7 +1964,10 @@ on('POST', '/import/:entity', ({ params, body }) => {
   for (const r of rows) {
     if (r.status === 'invalid') continue
     if (entity === 'tasks') {
-      db.tasks.push({ id: newId('t'), title: String(r.data.title), description: null, status: 'todo', priority: 'medium', dueDate: (r.data.dueDate as string) ?? null, estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: null, createdAt: iso(), updatedAt: iso() })
+      // Keep the status and priority the user mapped, as the real import does (they used to be dropped here).
+      const status = (TASK_STATUSES as readonly string[]).includes(String(r.data.status ?? '').toLowerCase()) ? (String(r.data.status).toLowerCase() as TaskRow['status']) : 'todo'
+      const priority = (TASK_PRIORITIES as readonly string[]).includes(String(r.data.priority ?? '').toLowerCase()) ? (String(r.data.priority).toLowerCase() as TaskRow['priority']) : 'medium'
+      db.tasks.push({ id: newId('t'), title: String(r.data.title), description: null, status, priority, dueDate: (r.data.dueDate as string) ?? null, estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: status === 'done' ? iso() : null, createdAt: iso(), updatedAt: iso() })
       created++
       continue
     }
@@ -2064,7 +2070,7 @@ export async function mockFetch(input: string, init: RequestInit): Promise<Respo
 
   const headers = new Headers(init.headers)
   if (!PUBLIC.has(path) && headers.get('Authorization') !== `Bearer ${TOKEN}`) return error(401, 'Unauthorized')
-  if (path.startsWith('/ai/') && path !== '/ai/status' && !AI_ENABLED) return aiOff()
+  if (!AI_ENABLED && method === 'POST' && MODEL_ROUTES.test(path)) return aiOff()
 
   for (const [m, re, handler] of routes) {
     if (m !== method) continue

@@ -146,6 +146,7 @@ def invoice(v: dict[str, Any]) -> dict[str, Any]:
             "projectId": v.get("projectId"),
             "issueDate": v.get("issueDate"),
             "dueDate": v.get("dueDate"),
+            "currency": v.get("currency"),
             "total": v.get("total"),
             "amountDue": v.get("amountDue") if v.get("status") != "paid" else None,
             "daysOverdue": v.get("daysOverdue") or None,
@@ -197,6 +198,11 @@ def receivables(summary: dict[str, Any], open_invoices: list[dict[str, Any]]) ->
         "overdue": summary.get("overdue"),
         "overdueInvoices": summary.get("overdueCount"),
         "paidThisMonth": summary.get("paidThisMonth"),
+        "otherCurrencies": [
+            _prune({"currency": o.get("currency"), "outstanding": o.get("outstanding") or None, "overdue": o.get("overdue") or None,
+                    "paidThisMonth": o.get("paidThisMonth") or None, "invoices": o.get("invoiceCount")})
+            for o in (summary.get("otherCurrencies") or []) if o.get("outstanding") or o.get("paidThisMonth")
+        ] or None,
         "drafts": _prune({"count": summary.get("draftCount"), "total": summary.get("draftTotal")}) if summary.get("draftCount") else None,
         "unbilledTime": summary.get("unbilled") if (summary.get("unbilled") or {}).get("minutes") else None,
         "byClient": clients,

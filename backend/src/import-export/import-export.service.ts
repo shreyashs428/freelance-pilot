@@ -5,7 +5,7 @@ import { EntityManager, IsNull } from 'typeorm';
 import { DbService } from '../common/database/db.service';
 import { CsvSyntaxError, parseCsv, toCsv, type CsvCell } from '../common/utils/csv';
 import { normalizeTags } from '../common/utils/text';
-import { localDate, safeTimezone } from '../common/utils/time';
+import { localClock, localDate, parseUserTimestamp, safeTimezone } from '../common/utils/time';
 import { Project } from '../projects/project.entity';
 import { normalizeEmail, normalizeName } from '../prospects/merge';
 import { Prospect } from '../prospects/prospect.entity';
@@ -23,6 +23,18 @@ import { buildRow, FIELDS, suggestMapping, type ImportEntity } from './import-sp
 function localDay(user: User): (iso: string | null | undefined) => string | null {
   const tz = safeTimezone(user.timezone);
   return (iso) => (iso ? localDate(iso, tz) : null);
+}
+
+/** A task row's create fields (the file's "Completed at" is not one: it is applied after the insert). */
+function taskFields(data: Record<string, unknown>): Record<string, unknown> {
+  const { completedAt: _completedAt, ...rest } = data;
+  return rest;
+}
+
+/** The file's completion day as a timestamp: noon in the user's timezone (now, if that is still ahead today). */
+function completedAtOf(user: User, data: Record<string, unknown>): string | undefined {
+  const day = data.completedAt;
+  return typeof day === 'string' && data.status === 'done' ? parseUserTimestamp(day, safeTimezone(user.timezone), 12 * 60, new Date()) : undefined;
 }
 
 export type ImportRowStatus = 'new' | 'duplicate' | 'invalid';
@@ -156,6 +168,7 @@ export class ImportExportService {
   private async analyse(m: EntityManager, user: User, entity: ImportEntity, dto: ImportPreviewDto): Promise<Analysed> {
     const { headers, data } = this.parse(dto.csv);
     const tz = safeTimezone(user.timezone);
+    const { today } = localClock(tz);
     const suggested = suggestMapping(entity, headers);
     const mapping = Object.fromEntries(Object.entries(dto.mapping ?? suggested).filter(([, h]) => !!h));
     this.checkMapping(entity, headers, mapping);
@@ -195,8 +208,12 @@ export class ImportExportService {
         if (id) built.data[`${field}Id`] = id;
         else built.warnings.push(`No ${field} named “${name}”; left unlinked`);
       }
+      if (typeof built.data.completedAt === 'string' && built.data.completedAt > today) {
+        built.warnings.push(`Completed at ${built.data.completedAt} is in the future; the import time is used`);
+        delete built.data.completedAt;
+      }
       if (!built.errors.length) {
-        const dto: object = entity === 'prospects' ? plainToInstance(CreateProspectDto, built.data) : plainToInstance(CreateTaskDto, built.data);
+        const dto: object = entity === 'prospects' ? plainToInstance(CreateProspectDto, built.data) : plainToInstance(CreateTaskDto, taskFields(built.data));
         built.errors.push(...flat(await validate(dto, { whitelist: true, forbidNonWhitelisted: true })));
       }
       let status: ImportRowStatus = built.errors.length ? 'invalid' : 'new';
@@ -266,7 +283,7 @@ export class ImportExportService {
           continue;
         }
         if (entity === 'prospects') await this.prospects.createIn(m, user, plainToInstance(CreateProspectDto, r.data));
-        else await this.tasks.createIn(m, user, plainToInstance(CreateTaskDto, r.data));
+        else await this.tasks.createIn(m, user, plainToInstance(CreateTaskDto, taskFields(r.data)), { completedAt: completedAtOf(user, r.data) });
         result.created++;
       }
       return result;
@@ -281,8 +298,13 @@ export class ImportExportService {
       await this.prospects.updateIn(m, user, p, patch);
     } else {
       const t = await m.findOneOrFail(Task, { where: { id, userId: user.id } });
-      const { tags, ...rest } = data;
+      const { tags, ...rest } = taskFields(data);
       await this.tasks.applyPatch(m, user, t, { ...plainToInstance(CreateTaskDto, rest), ...(tags ? { addTags: tags as string[] } : {}) });
+      const completedAt = completedAtOf(user, data);
+      if (completedAt && t.status === 'done' && t.completedAt !== completedAt) {
+        t.completedAt = completedAt;
+        await m.save(t);
+      }
     }
   }
 }

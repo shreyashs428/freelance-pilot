@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { describeRecurrence, normalizeRecurrence } from '@/lib/recurrence'
 import { toastError } from '@/lib/optimistic'
 import { invalidateScopes } from '@/lib/query-client'
 import { SCOPES } from '@/lib/query-keys'
-import type { ImportDuplicateMode, ImportEntity } from '@/types'
+import type { ImportDuplicateMode, ImportEntity, RecurrenceInput } from '@/types'
 
 /** Saves a Blob through a temporary object URL (works in every modern browser, no extra package). */
 export function downloadBlob(blob: Blob, filename: string) {
@@ -53,3 +54,13 @@ export function useImportCommit(entity: ImportEntity) {
 
 /** Plural-aware count, e.g. "3 prospects". */
 export const countOf = (n: number, entity: ImportEntity) => `${n} ${n === 1 ? ENTITY_LABEL[entity].one : ENTITY_LABEL[entity].many}`
+
+/** A parsed cell as the user wrote it: lists joined, a repeat rule (tasks' "Repeats") in words. */
+export function sampleText(value: unknown): string {
+  if (Array.isArray(value)) return value.join(', ')
+  if (value && typeof value === 'object') {
+    if ('freq' in value) return describeRecurrence(normalizeRecurrence(value as RecurrenceInput, null))
+    return JSON.stringify(value)
+  }
+  return String(value)
+}

@@ -480,3 +480,34 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - Frontend: 254 passed (43 files; was 250), new `import-round13.test.tsx` (4: Windows-1252, UTF-16 and UTF-8 decoding, and the import wizard showing "Jürgen Müller" from a Windows-1252 file, which fails on the previous commit).
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; unchanged) clean; smoke run of backend + AI service on a fresh database with the demo user: malformed JSON → `400 "Malformed JSON body"`, unclosed quote → `400` naming line 2, a 930k-character accented CSV previewed, `q=émilie` found "Émilie Dubois", estimates `1h 30m`/`2h` → 90/120, a Windows-1252 upload read as "Café € 5", tasks/projects/invoices/views 200, AI status 200.
 - Not fixed: an export → re-import round trip sets "Completed at" to the import time and does not import "Repeats" (left for a later round).
+
+## Round 14: Bug fixes 9/10 – cross-service contracts and no-AI-key mode
+
+### Found
+- Backend CSV import (open issue from Round 13): the task export writes "Repeats" and "Completed at", but the import had no field for either, so an export → re-import round trip turned every repeating task into a one-off and stamped every done task as completed at the import time.
+- Frontend import dialog: the mapping hint printed a parsed object as `e.g. [object Object]` (it now has to show a repeat rule).
+- AI service `list_tasks`: the tool description promises done tasks are left out unless `includeDone` is true, but the tool never sent `includeDone`, and the backend includes done tasks by default, so "what's open?" listed finished work (38 tasks, 8 of them done, on the demo account).
+- AI service `get_receivables`: `GET /api/invoices/summary` keeps invoices in other currencies out of the headline and lists them in `otherCurrencies`, which the tool ignored; a USD user whose clients owed 1,200 EUR was told "Nobody owes you money right now".
+- AI service compact invoices: the model view of an invoice had no `currency`, so amounts on invoices issued in another currency read as the user's currency.
+- Backend next actions (and the mock): `overdue_task` items linked to `/tasks` instead of `/tasks?task=<id>` (the drawer), unlike notifications and calendar items and the Round 3 contract.
+- Frontend copilot context: any path segment after `/prospects/` or `/projects/`, or any `?task=` value, was sent as `context.entityId`; the backend requires a UUID, so on a stale or mistyped link every chat turn failed with `400 context.entityId must be a UUID`.
+- Frontend mock server, AI off: every `/ai/*` route except `/ai/status` answered `503`, while the real backend keeps conversations, feedback, usage, memories and the RAG routes working without a model.
+- Frontend mock server, task import: the mapped status and priority were dropped (every imported task became `todo`/`medium`), unlike the real import.
+
+### Fixed
+- `import-spec.ts`: new task fields `recurrence` ("Repeats", new kind `recurrence`, parsed by the new `parseRecurrence`, which reads every `describeRecurrence` output plus common spellings such as "Every week on Tues and Thursday") and `completedAt` ("Completed at", kind `date`). A cell that is not a rule, a rule ending before the due date, and a completion day on a task that is not done are dropped with a warning.
+- `import-export.service.ts` / `tasks.service.ts`: `createIn` takes an optional `completedAt`; the import stores the file's completion day at noon in the user's time zone (a future day falls back to the import time with a warning), in create and update modes.
+- `import-export/hooks.ts`: new `sampleText` (lists joined, repeat rules in words) used by the dialog's mapping hints.
+- `definitions.py`: `list_tasks` sends `includeDone=false` unless the model passes `includeDone` or asks for `status: 'done'`; `get_receivables` adds other-currency amounts to its summary (or reports them alone) and to its data; `compact.py` adds `currency` to invoices and `otherCurrencies` to the receivables view.
+- `next-actions.ts` and the mock: `overdue_task` → `/tasks?task=<id>`.
+- `use-copilot-context.ts`: entity context only for UUID ids; `page` cut to 300 characters (the DTO limit).
+- `mocks/server.ts`: `503 AI_DISABLED` only on the six model routes; task import keeps status and priority (and sets `completedAt` for done tasks).
+- Contract: `/api/auth/demo` listed as public, the `NextAction.href` note, and a Round 14 section.
+
+### Tests
+- Backend unit: 147 passed (22 suites; was 145): every exported repeat rule reads back to the same rule, and the export headers map to `recurrence`/`completedAt` with the completion day kept only for done tasks; `overdue_task` href asserted in `next-actions.spec.ts`.
+- Backend e2e: 197 passed (22 suites; was 194), new `contract.e2e-spec.ts` (3: export → import keeps Completed at and Repeats, repeat-rule warnings, update mode sets the completion day). All 3 and the new unit assertions fail on the previous commit.
+- AI service: 430 passed (was 426), new `test_contract_round14.py` (4: `includeDone` default, other-currency receivables alone and after the headline, nothing owed); 3 fail on the previous commit (the fourth guards the unchanged "nothing owed" text).
+- Frontend: 260 passed (44 files; was 254), new `contract-round14.test.ts` (6: copilot context ids and page length, repeat-rule samples, mock 503s with AI off, overdue-task href, imported status/priority); the 4 that cover changed behaviour fail on the previous commit.
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; unchanged) clean; smoke run of backend + AI service (no keys) on a fresh database with the demo user: the task export re-imported with Repeats and Completed at mapped and no warnings, overdue-task actions link to `/tasks?task=<id>`, memories 200 and briefing 503 with AI off.
+- Not changed: the Knowledge "Retrieval playground" and the Settings memory/usage cards stay hidden when AI is off, as the contract says ("the frontend then hides all AI UI"), although the RAG routes would work without a key.

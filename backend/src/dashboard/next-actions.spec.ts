@@ -32,6 +32,7 @@ describe('computeNextActions', () => {
     expect(items[1].reason).toBe('2,400 USD is 12 days overdue.');
     expect(items[1].prompt).toContain('INV-2026-0003');
     expect(items[2].priority).toBe('medium');
+    expect(items[2]).toMatchObject({ href: '/tasks?task=t1', entity: { type: 'task', id: 't1' } });
   });
 
   it('ignores a short-running timer, fresh drafts and small recent unbilled time', () => {
