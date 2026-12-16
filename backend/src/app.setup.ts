@@ -1,0 +1,60 @@
+import { BadRequestException, INestApplication, ValidationError, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import helmet from 'helmet';
+import { AppConfig } from './config/app-config';
+
+function flatten(errors: ValidationError[], prefix = ''): string[] {
+  return errors.flatMap((e) => {
+    const path = prefix ? `${prefix}.${e.property}` : e.property;
+    const own = Object.values(e.constraints ?? {}).map((msg) => (prefix ? `${path}: ${msg}` : msg));
+    return [...own, ...flatten(e.children ?? [], path)];
+  });
+}
+
+/** Everything main.ts and the e2e tests share: prefix, security headers, CORS, validation, docs. */
+export function configureApp(app: INestApplication): INestApplication {
+  const config = app.get(AppConfig);
+  const express = app as NestExpressApplication;
+  express.disable('x-powered-by');
+  express.set('trust proxy', 'loopback');
+  // Knowledge documents can be up to 200k characters.
+  express.useBodyParser('json', { limit: '1mb' });
+  express.useBodyParser('urlencoded', { extended: true, limit: '1mb' });
+
+  app.setGlobalPrefix('api');
+  app.use(
+    helmet({
+      // Swagger UI needs inline scripts/styles; the API itself only returns JSON / SSE.
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    }),
+  );
+  app.enableCors({
+    origin: config.corsOrigins,
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Accept'],
+    maxAge: 600,
+  });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      exceptionFactory: (errors) => new BadRequestException(flatten(errors)),
+    }),
+  );
+
+  const doc = new DocumentBuilder()
+    .setTitle('FreelancePilot API')
+    .setDescription('Tasks, prospect pipeline, time tracking, knowledge base and the AI copilot proxy.')
+    .setVersion('1.0.0')
+    .addBearerAuth()
+    .build();
+  SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app, doc), {
+    swaggerOptions: { persistAuthorization: true },
+  });
+  app.enableShutdownHooks();
+  return app;
+}

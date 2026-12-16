@@ -1,0 +1,49 @@
+import type { FollowUpStatusFilter, ID, KnowledgeFilters, ProjectStatus, ProspectFilters, TaskFilters, TimeEntryFilters } from '@/types'
+
+/** Centralised TanStack Query keys. Top-level segment = invalidation scope. */
+export const qk = {
+  me: ['me'] as const,
+  dashboard: ['dashboard'] as const,
+  tasks: (f: TaskFilters = {}) => ['tasks', f] as const,
+  task: (id: ID) => ['task', id] as const,
+  prospects: (f: ProspectFilters = {}) => ['prospects', f] as const,
+  prospect: (id: ID) => ['prospect', id] as const,
+  followUps: (f: { status?: FollowUpStatusFilter; prospectId?: ID } = {}) => ['follow-ups', f] as const,
+  projects: (f: { status?: ProjectStatus } = {}) => ['projects', f] as const,
+  project: (id: ID) => ['project', id] as const,
+  timeEntries: (f: TimeEntryFilters = {}) => ['time-entries', f] as const,
+  timer: ['timer'] as const,
+  search: (q: string) => ['search', q] as const,
+  knowledge: (f: KnowledgeFilters = {}) => ['knowledge', f] as const,
+  knowledgeDoc: (id: ID) => ['knowledge-doc', id] as const,
+  aiStatus: ['ai', 'status'] as const,
+  conversations: ['ai', 'conversations'] as const,
+  conversation: (id: ID) => ['ai', 'conversation', id] as const,
+  ragStats: ['ai', 'rag', 'stats'] as const,
+  briefing: ['ai', 'briefing'] as const,
+}
+
+export type Scope =
+  | 'tasks'
+  | 'task'
+  | 'prospects'
+  | 'prospect'
+  | 'follow-ups'
+  | 'projects'
+  | 'project'
+  | 'time-entries'
+  | 'timer'
+  | 'dashboard'
+  | 'knowledge'
+  | 'knowledge-doc'
+  | 'search'
+
+export const SCOPES = {
+  tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search'],
+  prospects: ['prospects', 'prospect', 'dashboard', 'search'],
+  activities: ['prospect', 'prospects', 'dashboard'],
+  followUps: ['follow-ups', 'prospect', 'prospects', 'dashboard'],
+  projects: ['projects', 'project', 'dashboard', 'prospect', 'search'],
+  time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project'],
+  knowledge: ['knowledge', 'knowledge-doc', 'ai'],
+} satisfies Record<string, Scope[] | string[]>

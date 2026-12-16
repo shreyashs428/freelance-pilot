@@ -1,0 +1,151 @@
+import { create } from 'zustand'
+import { isAbortError } from '@/lib/utils'
+import { api, ApiError, errorMessage } from '@/lib/api'
+import { invalidateScopes, queryClient } from '@/lib/query-client'
+import { qk } from '@/lib/query-keys'
+import { toolInvalidations } from '@/lib/tools'
+import type { AgentEvent, ChatContext, ChatRequest, ID } from '@/types'
+import {
+  applyEvent,
+  createAssistantMessage,
+  createUserMessage,
+  hydrateMessages,
+  type AssistantMessage,
+  type UiMessage,
+} from './chat-reducer'
+import { streamChat } from './stream'
+
+interface ChatState {
+  conversationId: ID | null
+  messages: UiMessage[]
+  streaming: boolean
+  loadingHistory: boolean
+  historyError: string | null
+  lastRequest: ChatRequest | null
+  send: (text: string, context?: ChatContext) => Promise<void>
+  respond: (actionId: string, approved: boolean, context?: ChatContext) => Promise<void>
+  retry: () => Promise<void>
+  stop: () => void
+  reset: () => void
+  load: (id: ID) => Promise<void>
+}
+
+let controller: AbortController | null = null
+let runSeq = 0
+
+function abortCurrent() {
+  controller?.abort()
+  controller = null
+}
+
+export const useChatStore = create<ChatState>()((set, get) => {
+  const patchMessage = (id: string, fn: (m: AssistantMessage) => AssistantMessage) =>
+    set((s) => ({ messages: s.messages.map((m) => (m.id === id && m.role === 'assistant' ? fn(m) : m)) }))
+
+  async function run(request: ChatRequest) {
+    abortCurrent()
+    const runId = ++runSeq
+    const ac = new AbortController()
+    controller = ac
+    const bubble = createAssistantMessage()
+    set((s) => ({ messages: [...s.messages, bubble], streaming: true, lastRequest: request }))
+
+    const onEvent = (ev: AgentEvent) => {
+      if (runId !== runSeq) return
+      if (ev.type === 'conversation') {
+        set({ conversationId: ev.conversationId })
+        return
+      }
+      patchMessage(bubble.id, (m) => applyEvent(m, ev))
+      if (ev.type === 'tool_result' && ev.ok) {
+        const scopes = toolInvalidations(ev.name)
+        if (scopes.length) invalidateScopes(queryClient, scopes)
+      }
+    }
+
+    try {
+      await streamChat({ ...request, conversationId: request.conversationId ?? get().conversationId ?? undefined }, {
+        signal: ac.signal,
+        onEvent,
+      })
+      if (runId === runSeq) patchMessage(bubble.id, (m) => ({ ...m, streaming: false, status: null }))
+    } catch (err) {
+      if (runId !== runSeq) return
+      if (isAbortError(err)) {
+        patchMessage(bubble.id, (m) => ({ ...m, streaming: false, status: null, stopped: true }))
+      } else {
+        const message =
+          err instanceof ApiError && err.isAiDisabled ? 'The AI copilot is not configured right now.' : errorMessage(err)
+        patchMessage(bubble.id, (m) => ({ ...m, streaming: false, status: null, error: message }))
+      }
+    } finally {
+      if (runId === runSeq) {
+        controller = null
+        set({ streaming: false })
+        void queryClient.invalidateQueries({ queryKey: qk.conversations })
+      }
+    }
+  }
+
+  return {
+    conversationId: null,
+    messages: [],
+    streaming: false,
+    loadingHistory: false,
+    historyError: null,
+    lastRequest: null,
+
+    send: async (text, context) => {
+      const message = text.trim()
+      if (!message || get().streaming) return
+      set((s) => ({ messages: [...s.messages, createUserMessage(message)] }))
+      await run({ message, context, conversationId: get().conversationId ?? undefined })
+    },
+
+    respond: async (actionId, approved, context) => {
+      if (get().streaming) return
+      set((s) => ({
+        messages: s.messages.map((m) =>
+          m.role === 'assistant' && m.confirm?.id === actionId
+            ? { ...m, confirm: { ...m.confirm, state: approved ? 'approved' : 'cancelled' } }
+            : m,
+        ),
+      }))
+      await run({ action: { id: actionId, approved }, context, conversationId: get().conversationId ?? undefined })
+    },
+
+    retry: async () => {
+      const { lastRequest, messages, streaming } = get()
+      if (!lastRequest || streaming) return
+      // Drop the failed assistant bubble, then replay the same request.
+      const last = messages[messages.length - 1]
+      if (last?.role === 'assistant' && (last.error || last.stopped)) set({ messages: messages.slice(0, -1) })
+      await run(lastRequest)
+    },
+
+    stop: () => {
+      abortCurrent()
+    },
+
+    reset: () => {
+      abortCurrent()
+      runSeq++
+      set({ conversationId: null, messages: [], streaming: false, lastRequest: null, historyError: null, loadingHistory: false })
+    },
+
+    load: async (id) => {
+      if (get().conversationId === id && get().messages.length > 0) return
+      abortCurrent()
+      const seq = ++runSeq
+      set({ conversationId: id, messages: [], streaming: false, loadingHistory: true, historyError: null, lastRequest: null })
+      try {
+        const detail = await queryClient.fetchQuery({ queryKey: qk.conversation(id), queryFn: () => api.ai.conversation(id), staleTime: 0 })
+        if (seq !== runSeq) return
+        set({ messages: hydrateMessages(detail.messages ?? []), loadingHistory: false })
+      } catch (err) {
+        if (seq !== runSeq) return
+        set({ loadingHistory: false, historyError: errorMessage(err, 'Couldn’t load this conversation') })
+      }
+    },
+  }
+})

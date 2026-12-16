@@ -1,0 +1,463 @@
+// Types mirroring docs/API_CONTRACT.md exactly. Keep in sync with the contract.
+
+export type ID = string
+/** ISO-8601 timestamp (UTC). */
+export type Timestamp = string
+/** Calendar date, `YYYY-MM-DD`. */
+export type ISODate = string
+
+// ── Enums ────────────────────────────────────────────────────────────────────
+export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done'] as const
+export type TaskStatus = (typeof TASK_STATUSES)[number]
+
+export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
+export type TaskPriority = (typeof TASK_PRIORITIES)[number]
+
+export const PROSPECT_STAGES = ['lead', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'] as const
+export type ProspectStage = (typeof PROSPECT_STAGES)[number]
+
+export const PROSPECT_SOURCES = ['referral', 'upwork', 'fiverr', 'linkedin', 'cold_outreach', 'website', 'other'] as const
+export type ProspectSource = (typeof PROSPECT_SOURCES)[number]
+
+export const ACTIVITY_TYPES = ['note', 'call', 'email', 'meeting', 'proposal', 'stage_change'] as const
+export type ActivityType = (typeof ACTIVITY_TYPES)[number]
+
+export const FOLLOW_UP_CHANNELS = ['email', 'call', 'linkedin', 'meeting', 'other'] as const
+export type FollowUpChannel = (typeof FOLLOW_UP_CHANNELS)[number]
+
+export const PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'completed', 'cancelled'] as const
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number]
+
+export const KNOWLEDGE_KINDS = ['note', 'proposal', 'contract', 'case_study', 'template', 'meeting', 'other'] as const
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number]
+
+export const CORPUS_SOURCE_TYPES = ['doc', 'prospect', 'activity', 'task', 'project'] as const
+export type CorpusSourceType = (typeof CORPUS_SOURCE_TYPES)[number]
+
+export const EMAIL_PURPOSES = ['follow_up', 'proposal', 'intro', 'thank_you', 'custom'] as const
+export type EmailPurpose = (typeof EMAIL_PURPOSES)[number]
+
+// ── Entities ─────────────────────────────────────────────────────────────────
+export interface User {
+  id: ID
+  name: string
+  email: string
+  hourlyRate: number
+  currency: string
+  timezone: string
+  createdAt: Timestamp
+}
+
+export interface Task {
+  id: ID
+  title: string
+  description: string | null
+  status: TaskStatus
+  priority: TaskPriority
+  dueDate: ISODate | null
+  estimateMinutes: number | null
+  projectId: ID | null
+  prospectId: ID | null
+  parentId: ID | null
+  tags: string[]
+  position: number
+  completedAt: Timestamp | null
+  createdAt: Timestamp
+  updatedAt: Timestamp
+  projectName: string | null
+  prospectName: string | null
+  subtaskCount: number
+  subtaskDoneCount: number
+  trackedMinutes: number
+}
+
+export interface TaskDetail extends Task {
+  subtasks: Task[]
+}
+
+export interface Prospect {
+  id: ID
+  name: string
+  company: string | null
+  email: string | null
+  phone: string | null
+  website: string | null
+  source: ProspectSource
+  stage: ProspectStage
+  value: number
+  probability: number
+  tags: string[]
+  notes: string | null
+  lastContactedAt: Timestamp | null
+  lostReason: string | null
+  position: number
+  createdAt: Timestamp
+  updatedAt: Timestamp
+  score: number
+  nextFollowUpAt: Timestamp | null
+  openTaskCount: number
+}
+
+export interface Activity {
+  id: ID
+  prospectId: ID
+  type: ActivityType
+  content: string
+  occurredAt: Timestamp
+  createdAt: Timestamp
+}
+
+export interface FollowUp {
+  id: ID
+  prospectId: ID
+  prospectName: string
+  title: string
+  channel: FollowUpChannel
+  dueAt: Timestamp
+  done: boolean
+  completedAt: Timestamp | null
+  createdAt: Timestamp
+}
+
+export interface Project {
+  id: ID
+  name: string
+  description: string | null
+  status: ProjectStatus
+  prospectId: ID | null
+  prospectName: string | null
+  budget: number | null
+  hourlyRate: number | null
+  color: string
+  startDate: ISODate | null
+  dueDate: ISODate | null
+  createdAt: Timestamp
+  updatedAt: Timestamp
+  taskCount: number
+  doneTaskCount: number
+  trackedMinutes: number
+}
+
+export interface ProjectDetail extends Project {
+  tasks: Task[]
+}
+
+export interface ProspectDetail extends Prospect {
+  activities: Activity[]
+  followUps: FollowUp[]
+  tasks: Task[]
+  projects: Project[]
+}
+
+export interface TimeEntry {
+  id: ID
+  description: string | null
+  taskId: ID | null
+  taskTitle: string | null
+  projectId: ID | null
+  projectName: string | null
+  startedAt: Timestamp
+  endedAt: Timestamp | null
+  minutes: number
+  billable: boolean
+  createdAt: Timestamp
+}
+
+export interface Conversation {
+  id: ID
+  title: string
+  createdAt: Timestamp
+  updatedAt: Timestamp
+}
+
+export interface ChatMessage {
+  id: ID
+  conversationId: ID
+  role: 'user' | 'assistant'
+  content: string
+  events: AgentEvent[]
+  createdAt: Timestamp
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ChatMessage[]
+}
+
+export interface KnowledgeDoc {
+  id: ID
+  title: string
+  kind: KnowledgeKind
+  content: string
+  tags: string[]
+  prospectId: ID | null
+  prospectName: string | null
+  projectId: ID | null
+  projectName: string | null
+  wordCount: number
+  createdAt: Timestamp
+  updatedAt: Timestamp
+}
+
+/** List rows omit `content` and carry an `excerpt` (first 240 chars). */
+export type KnowledgeDocSummary = Omit<KnowledgeDoc, 'content'> & { excerpt: string }
+
+// ── Responses ────────────────────────────────────────────────────────────────
+export interface AuthResponse {
+  accessToken: string
+  user: User
+}
+
+export interface HealthResponse {
+  status: 'ok'
+  ai: { enabled: boolean }
+}
+
+export interface OkResponse {
+  ok: true
+}
+
+export interface DashboardData {
+  tasks: { total: number; open: number; dueToday: number; overdue: number; completedThisWeek: number }
+  prospects: {
+    total: number
+    active: number
+    won: number
+    lost: number
+    pipelineValue: number
+    weightedValue: number
+    winRate: number
+    byStage: { stage: ProspectStage; count: number; value: number }[]
+  }
+  followUps: { dueToday: number; overdue: number; upcoming: FollowUp[] }
+  time: {
+    minutesThisWeek: number
+    billableMinutesThisWeek: number
+    earningsThisWeek: number
+    byDay: { date: ISODate; minutes: number }[]
+  }
+  revenue: { wonThisMonth: number; wonByMonth: { month: string; value: number }[] }
+  todayTasks: Task[]
+  recentActivity: (Activity & { prospectName: string })[]
+}
+
+export interface SearchResults {
+  tasks: Task[]
+  prospects: Prospect[]
+  projects: Project[]
+}
+
+export interface AiStatus {
+  enabled: boolean
+  providers: string[]
+  primary: string | null
+}
+
+export interface ProspectInsights {
+  summary: string
+  score: number
+  nextSteps: string[]
+  risks: string[]
+  emailDraft?: { subject: string; body: string }
+}
+
+export interface Briefing {
+  greeting: string
+  summary: string
+  focus: { title: string; reason: string; taskId?: string; prospectId?: string }[]
+  warnings: string[]
+}
+
+export interface BreakdownResult {
+  subtasks: { title: string; estimateMinutes: number }[]
+  created: Task[]
+}
+
+export interface EmailDraft {
+  subject: string
+  body: string
+}
+
+export interface RagStats {
+  chunks: number
+  documents: number
+  lastSyncedAt: Timestamp | null
+  embedder: string
+}
+
+export interface RetrievedChunk {
+  chunkId: string
+  corpusId: string
+  sourceType: CorpusSourceType
+  entityId: ID
+  title: string
+  text: string
+  score: number
+  scores: { bm25?: number; dense?: number; rrf?: number; rerank?: number }
+  metadata: Record<string, unknown>
+}
+
+export interface RagSearchResponse {
+  query: string
+  rewrittenQueries: string[]
+  results: RetrievedChunk[]
+  timingsMs: Record<string, number>
+}
+
+// ── Request bodies ───────────────────────────────────────────────────────────
+export interface TaskInput {
+  title: string
+  description?: string | null
+  status?: TaskStatus
+  priority?: TaskPriority
+  dueDate?: ISODate | null
+  estimateMinutes?: number | null
+  projectId?: ID | null
+  prospectId?: ID | null
+  parentId?: ID | null
+  tags?: string[]
+}
+
+export interface TaskFilters {
+  status?: TaskStatus
+  priority?: TaskPriority
+  projectId?: ID
+  prospectId?: ID
+  parentId?: ID
+  q?: string
+  due?: 'today' | 'overdue' | 'week' | 'none'
+  includeDone?: boolean
+}
+
+export interface ProspectInput {
+  name: string
+  company?: string | null
+  email?: string | null
+  phone?: string | null
+  website?: string | null
+  source?: ProspectSource
+  stage?: ProspectStage
+  value?: number
+  probability?: number
+  tags?: string[]
+  notes?: string | null
+  lostReason?: string | null
+}
+
+export interface ProspectFilters {
+  stage?: ProspectStage
+  source?: ProspectSource
+  q?: string
+}
+
+export interface ActivityInput {
+  type: ActivityType
+  content: string
+  occurredAt?: Timestamp
+}
+
+export type FollowUpStatusFilter = 'pending' | 'done' | 'overdue' | 'today' | 'all'
+
+export interface FollowUpInput {
+  prospectId: ID
+  title: string
+  channel?: FollowUpChannel
+  dueAt: Timestamp
+}
+
+export interface FollowUpPatch {
+  title?: string
+  channel?: FollowUpChannel
+  dueAt?: Timestamp
+  done?: boolean
+}
+
+export interface ProjectInput {
+  name: string
+  description?: string | null
+  status?: ProjectStatus
+  prospectId?: ID | null
+  budget?: number | null
+  hourlyRate?: number | null
+  color?: string
+  startDate?: ISODate | null
+  dueDate?: ISODate | null
+}
+
+export interface TimeEntryFilters {
+  from?: ISODate
+  to?: ISODate
+  projectId?: ID
+  taskId?: ID
+}
+
+export interface TimeEntryInput {
+  description?: string | null
+  taskId?: ID | null
+  projectId?: ID | null
+  startedAt: Timestamp
+  endedAt: Timestamp
+  billable?: boolean
+}
+
+export interface StartTimerInput {
+  description?: string | null
+  taskId?: ID | null
+  projectId?: ID | null
+  billable?: boolean
+}
+
+export interface KnowledgeInput {
+  title: string
+  kind?: KnowledgeKind
+  content: string
+  tags?: string[]
+  prospectId?: ID | null
+  projectId?: ID | null
+}
+
+export interface KnowledgeFilters {
+  q?: string
+  kind?: KnowledgeKind
+  prospectId?: ID
+  projectId?: ID
+}
+
+export interface ChatContext {
+  page?: string
+  entityType?: 'task' | 'prospect' | 'project'
+  entityId?: ID
+}
+
+export interface ChatRequest {
+  conversationId?: ID
+  message?: string
+  action?: { id: string; approved: boolean }
+  context?: ChatContext
+}
+
+// ── Agent SSE events ─────────────────────────────────────────────────────────
+export interface SourceItem {
+  ref: number
+  title: string
+  sourceType: CorpusSourceType
+  entityId: ID
+  snippet: string
+  score: number
+  /** Not in the contract; used when present to link activity sources to their prospect. */
+  prospectId?: ID | null
+  metadata?: Record<string, unknown>
+}
+
+export type AgentEvent =
+  | { type: 'conversation'; conversationId: string }
+  | { type: 'start'; provider: string; model: string }
+  | { type: 'status'; text: string }
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string; data?: unknown }
+  | { type: 'confirm'; id: string; name: string; input: Record<string, unknown>; summary: string }
+  | { type: 'sources'; items: SourceItem[] }
+  | { type: 'error'; message: string }
+  | { type: 'done' }
+
+export type AgentEventType = AgentEvent['type']

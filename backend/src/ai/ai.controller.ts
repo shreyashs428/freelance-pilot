@@ -1,0 +1,89 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { AccessToken, CurrentUser } from '../common/decorators/current-user.decorator';
+import type { User } from '../users/user.entity';
+import { BreakdownDto, ChatDto, DraftEmailDto, RagSearchDto } from './ai.dto';
+import { AiService } from './ai.service';
+import { ChatService } from './chat.service';
+
+@ApiTags('ai')
+@ApiBearerAuth()
+@Controller('ai')
+export class AiController {
+  constructor(
+    private readonly ai: AiService,
+    private readonly chat: ChatService,
+  ) {}
+
+  @Get('status')
+  status() {
+    return this.ai.status();
+  }
+
+  // ---- conversations
+  @Get('conversations')
+  conversations(@CurrentUser() user: User) {
+    return this.chat.list(user);
+  }
+
+  @Get('conversations/:id')
+  conversation(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.chat.get(user, id);
+  }
+
+  @Delete('conversations/:id')
+  deleteConversation(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.chat.remove(user, id);
+  }
+
+  /** Server-Sent Events: `conversation` first, then the agent's events passed through unchanged. */
+  @Post('chat')
+  @ApiProduces('text/event-stream')
+  async stream(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: ChatDto, @Res() res: Response) {
+    await this.chat.stream(user, token, dto, res);
+  }
+
+  // ---- JSON features
+  @Post('insights/prospect/:id')
+  @HttpCode(200)
+  insights(@CurrentUser() user: User, @AccessToken() token: string, @Param('id') id: string) {
+    return this.ai.insights(user, token, id);
+  }
+
+  @Post('briefing')
+  @HttpCode(200)
+  briefing(@CurrentUser() user: User, @AccessToken() token: string) {
+    return this.ai.briefing(user, token);
+  }
+
+  @Post('tasks/:id/breakdown')
+  @HttpCode(200)
+  breakdown(@CurrentUser() user: User, @AccessToken() token: string, @Param('id') id: string, @Body() dto: BreakdownDto) {
+    return this.ai.breakdown(user, token, id, dto);
+  }
+
+  @Post('draft-email')
+  @HttpCode(200)
+  draftEmail(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: DraftEmailDto) {
+    return this.ai.draftEmail(user, token, dto);
+  }
+
+  // ---- RAG (works without an LLM provider)
+  @Get('rag/stats')
+  ragStats(@AccessToken() token: string) {
+    return this.ai.ragStats(token);
+  }
+
+  @Post('rag/search')
+  @HttpCode(200)
+  ragSearch(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: RagSearchDto) {
+    return this.ai.ragSearch(user, token, dto);
+  }
+
+  @Post('rag/reindex')
+  @HttpCode(200)
+  ragReindex(@AccessToken() token: string) {
+    return this.ai.ragReindex(token);
+  }
+}

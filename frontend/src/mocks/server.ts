@@ -1,0 +1,813 @@
+// Dev-only in-browser mock of the FreelancePilot API (VITE_MOCK=true).
+// Loaded through a dynamic import in lib/api.ts, so it never ships in production bundles.
+import type {
+  Activity,
+  AgentEvent,
+  DashboardData,
+  FollowUp,
+  KnowledgeDoc,
+  KnowledgeDocSummary,
+  Project,
+  Prospect,
+  ProspectStage,
+  RetrievedChunk,
+  SourceItem,
+  Task,
+  TimeEntry,
+} from '@/types'
+import { PROSPECT_STAGES } from '@/types'
+import { iso, isoDate, seed, type DocRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
+
+const STORAGE_KEY = 'fp-mock-db'
+const TOKEN = 'mock-token'
+const DAY = 86_400_000
+const STAGE_PROBABILITY: Record<ProspectStage, number> = { lead: 10, contacted: 20, qualified: 30, proposal: 50, negotiation: 75, won: 100, lost: 0 }
+const AI_ENABLED = (() => {
+  try {
+    return localStorage.getItem('fp-mock-ai') !== 'off'
+  } catch {
+    return true
+  }
+})()
+
+let db: MockDb = load()
+
+function load(): MockDb {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw) return JSON.parse(raw) as MockDb
+  } catch {
+    /* ignore */
+  }
+  return seed()
+}
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  } catch {
+    /* ignore quota */
+  }
+}
+
+let seq = Date.now()
+const newId = (prefix: string) => `${prefix}_${(seq++).toString(36)}`
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// ── Derived views ────────────────────────────────────────────────────────────
+const minutesOf = (e: { startedAt: string; endedAt: string | null }) =>
+  Math.max(0, Math.round(((e.endedAt ? new Date(e.endedAt).getTime() : Date.now()) - new Date(e.startedAt).getTime()) / 60_000))
+
+function viewTask(t: TaskRow): Task {
+  const subs = db.tasks.filter((s) => s.parentId === t.id)
+  return {
+    ...t,
+    projectName: db.projects.find((p) => p.id === t.projectId)?.name ?? null,
+    prospectName: db.prospects.find((p) => p.id === t.prospectId)?.name ?? null,
+    subtaskCount: subs.length,
+    subtaskDoneCount: subs.filter((s) => s.status === 'done').length,
+    trackedMinutes: db.time.filter((e) => e.taskId === t.id).reduce((n, e) => n + minutesOf(e), 0),
+  }
+}
+
+function viewProspect(p: ProspectRow): Prospect {
+  const next = db.followUps.filter((f) => f.prospectId === p.id && !f.done).sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0]
+  const daysSince = p.lastContactedAt ? (Date.now() - new Date(p.lastContactedAt).getTime()) / DAY : 30
+  const score = p.stage === 'won' ? 100 : p.stage === 'lost' ? 0 : Math.round(Math.max(5, Math.min(98, p.probability * 0.6 + Math.min(30, p.value / 800) + Math.max(0, 20 - daysSince))))
+  return {
+    ...p,
+    score,
+    nextFollowUpAt: next?.dueAt ?? null,
+    openTaskCount: db.tasks.filter((t) => t.prospectId === p.id && t.status !== 'done' && !t.parentId).length,
+  }
+}
+
+function viewProject(p: MockDb['projects'][number]): Project {
+  const tasks = db.tasks.filter((t) => t.projectId === p.id && !t.parentId)
+  return {
+    ...p,
+    prospectName: db.prospects.find((x) => x.id === p.prospectId)?.name ?? null,
+    taskCount: tasks.length,
+    doneTaskCount: tasks.filter((t) => t.status === 'done').length,
+    trackedMinutes: db.time.filter((e) => e.projectId === p.id).reduce((n, e) => n + minutesOf(e), 0),
+  }
+}
+
+const viewFollowUp = (f: MockDb['followUps'][number]): FollowUp => ({ ...f, prospectName: db.prospects.find((p) => p.id === f.prospectId)?.name ?? 'Unknown' })
+
+const viewTime = (e: MockDb['time'][number]): TimeEntry => ({
+  ...e,
+  minutes: minutesOf(e),
+  taskTitle: db.tasks.find((t) => t.id === e.taskId)?.title ?? null,
+  projectName: db.projects.find((p) => p.id === e.projectId)?.name ?? null,
+})
+
+function viewDoc(d: DocRow): KnowledgeDoc {
+  return {
+    ...d,
+    prospectName: db.prospects.find((p) => p.id === d.prospectId)?.name ?? null,
+    projectName: db.projects.find((p) => p.id === d.projectId)?.name ?? null,
+    wordCount: d.content.split(/\s+/).filter(Boolean).length,
+  }
+}
+function viewDocSummary(d: DocRow): KnowledgeDocSummary {
+  const { content, ...rest } = viewDoc(d)
+  return { ...rest, excerpt: content.slice(0, 240) }
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function json(data: unknown, status = 200) {
+  return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+}
+function error(status: number, message: string, code?: string) {
+  return json({ statusCode: status, message, error: code ?? 'Error' }, status)
+}
+const ok = () => json({ ok: true })
+const today = () => isoDate(0)
+const startOfWeek = () => {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return d
+}
+const matchesQ = (q: string | null, ...fields: (string | null | undefined)[]) => !q || fields.some((f) => f?.toLowerCase().includes(q.toLowerCase()))
+
+function stopRunning() {
+  const running = db.time.find((e) => !e.endedAt)
+  if (running) running.endedAt = iso()
+  return running
+}
+
+function logActivity(prospectId: string, type: Activity['type'], content: string) {
+  const a: Activity = { id: newId('a'), prospectId, type, content, occurredAt: iso(), createdAt: iso() }
+  db.activities.unshift(a)
+  return a
+}
+
+function changeStage(p: ProspectRow, stage: ProspectStage, probability?: number) {
+  if (p.stage === stage) return
+  logActivity(p.id, 'stage_change', `Stage changed from ${p.stage} to ${stage}`)
+  p.stage = stage
+  p.probability = probability ?? STAGE_PROBABILITY[stage]
+}
+
+function dashboard(): DashboardData {
+  const t0 = today()
+  const top = db.tasks.filter((t) => !t.parentId)
+  const open = top.filter((t) => t.status !== 'done')
+  const active = db.prospects.filter((p) => p.stage !== 'won' && p.stage !== 'lost')
+  const won = db.prospects.filter((p) => p.stage === 'won')
+  const lost = db.prospects.filter((p) => p.stage === 'lost')
+  const sow = startOfWeek().getTime()
+  const weekEntries = db.time.filter((e) => new Date(e.startedAt).getTime() >= sow)
+  const minutesThisWeek = weekEntries.reduce((n, e) => n + minutesOf(e), 0)
+  const billable = weekEntries.filter((e) => e.billable)
+  const rateFor = (projectId: string | null) => db.projects.find((p) => p.id === projectId)?.hourlyRate ?? db.user.hourlyRate
+  const now = new Date()
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  })
+  const base = [8200, 11400, 6900, 14800, 12100]
+  const pendingFu = db.followUps.filter((f) => !f.done)
+  return {
+    tasks: {
+      total: top.length,
+      open: open.length,
+      dueToday: open.filter((t) => t.dueDate === t0).length,
+      overdue: open.filter((t) => t.dueDate && t.dueDate < t0).length,
+      completedThisWeek: top.filter((t) => t.completedAt && new Date(t.completedAt).getTime() >= sow).length,
+    },
+    prospects: {
+      total: db.prospects.length,
+      active: active.length,
+      won: won.length,
+      lost: lost.length,
+      pipelineValue: active.reduce((n, p) => n + p.value, 0),
+      weightedValue: Math.round(active.reduce((n, p) => n + (p.value * p.probability) / 100, 0)),
+      winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : 0,
+      byStage: PROSPECT_STAGES.filter((s) => s !== 'lost').map((stage) => {
+        const ps = db.prospects.filter((p) => p.stage === stage)
+        return { stage, count: ps.length, value: ps.reduce((n, p) => n + p.value, 0) }
+      }),
+    },
+    followUps: {
+      dueToday: pendingFu.filter((f) => f.dueAt.slice(0, 10) === new Date().toISOString().slice(0, 10)).length,
+      overdue: pendingFu.filter((f) => new Date(f.dueAt).getTime() < Date.now()).length,
+      upcoming: pendingFu.sort((a, b) => a.dueAt.localeCompare(b.dueAt)).slice(0, 5).map(viewFollowUp),
+    },
+    time: {
+      minutesThisWeek,
+      billableMinutesThisWeek: billable.reduce((n, e) => n + minutesOf(e), 0),
+      earningsThisWeek: Math.round(billable.reduce((n, e) => n + (minutesOf(e) / 60) * rateFor(e.projectId), 0)),
+      byDay: Array.from({ length: 7 }, (_, i) => {
+        const date = isoDate(i - 6)
+        return { date, minutes: db.time.filter((e) => isoDate(Math.round((new Date(e.startedAt).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY)) === date).reduce((n, e) => n + minutesOf(e), 0) }
+      }),
+    },
+    revenue: {
+      wonThisMonth: won.filter((p) => p.updatedAt.slice(0, 7) === months[5]).reduce((n, p) => n + p.value, 0),
+      wonByMonth: months.map((month, i) => ({ month, value: i < 5 ? base[i] : won.filter((p) => p.updatedAt.slice(0, 7) === month).reduce((n, p) => n + p.value, 0) })),
+    },
+    todayTasks: top.filter((t) => t.dueDate && t.dueDate <= t0 && (t.status !== 'done' || t.completedAt?.slice(0, 10) === t0)).map(viewTask),
+    recentActivity: [...db.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 10).map((a) => ({ ...a, prospectName: db.prospects.find((p) => p.id === a.prospectId)?.name ?? 'Unknown' })),
+  }
+}
+
+// ── Retrieval (toy hybrid scorer) ────────────────────────────────────────────
+function corpus() {
+  return [
+    ...db.docs.map((d) => ({ sourceType: 'doc' as const, entityId: d.id, title: d.title, text: d.content, metadata: { kind: d.kind, prospectId: d.prospectId } })),
+    ...db.prospects.map((p) => ({ sourceType: 'prospect' as const, entityId: p.id, title: `${p.name}${p.company ? ` (${p.company})` : ''}`, text: `${p.notes ?? ''} Stage ${p.stage}. Value ${p.value}.`, metadata: { stage: p.stage } })),
+    ...db.activities.map((a) => ({ sourceType: 'activity' as const, entityId: a.id, title: `${a.type} · ${db.prospects.find((p) => p.id === a.prospectId)?.name ?? ''}`, text: a.content, metadata: { prospectId: a.prospectId, occurredAt: a.occurredAt } })),
+    ...db.tasks.map((t) => ({ sourceType: 'task' as const, entityId: t.id, title: t.title, text: `${t.title}. ${t.description ?? ''}`, metadata: { projectId: t.projectId } })),
+    ...db.projects.map((p) => ({ sourceType: 'project' as const, entityId: p.id, title: p.name, text: p.description ?? '', metadata: {} })),
+  ]
+}
+
+function retrieve(query: string, k = 6, sourceTypes?: string[]): RetrievedChunk[] {
+  const terms = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2)
+  return corpus()
+    .filter((c) => !sourceTypes?.length || sourceTypes.includes(c.sourceType))
+    .map((c) => {
+      const hay = `${c.title} ${c.text}`.toLowerCase()
+      const hits = terms.reduce((n, t) => n + (hay.split(t).length - 1), 0)
+      const bm25 = hits ? Math.min(12, hits * 2.1 + Math.log1p(hits)) : 0
+      const dense = Math.min(0.95, 0.25 + (hits ? 0.12 * hits : 0) + (c.sourceType === 'doc' ? 0.08 : 0))
+      return { c, bm25, dense }
+    })
+    .filter((x) => x.bm25 > 0 || x.dense > 0.35)
+    .sort((a, b) => b.bm25 + b.dense * 10 - (a.bm25 + a.dense * 10))
+    .slice(0, k)
+    .map(({ c, bm25, dense }, i) => {
+      const rrf = 1 / (60 + i + 1) + 1 / (60 + i + 2)
+      const rerank = Math.max(0.05, Math.min(0.99, dense * 0.8 + bm25 / 40))
+      return {
+        chunkId: `${c.sourceType}:${c.entityId}#0`,
+        corpusId: `${c.sourceType}:${c.entityId}`,
+        sourceType: c.sourceType,
+        entityId: c.entityId,
+        title: c.title,
+        text: c.text.slice(0, 400),
+        score: +rerank.toFixed(3),
+        scores: { bm25: +bm25.toFixed(2), dense: +dense.toFixed(3), rrf: +rrf.toFixed(4), rerank: +rerank.toFixed(3) },
+        metadata: c.metadata,
+      }
+    })
+}
+
+const toSources = (chunks: RetrievedChunk[]): SourceItem[] =>
+  chunks.map((c, i) => ({ ref: i + 1, title: c.title, sourceType: c.sourceType, entityId: c.entityId, snippet: c.text.slice(0, 160), score: c.score, prospectId: (c.metadata.prospectId as string | null | undefined) ?? null }))
+
+// ── Agent chat (scripted SSE) ────────────────────────────────────────────────
+const pendingActions = new Map<string, { name: string; input: Record<string, unknown> }>()
+
+async function* agentScript(body: { conversationId?: string; message?: string; action?: { id: string; approved: boolean } }): AsyncGenerator<AgentEvent | { pause: number }> {
+  yield { type: 'start', provider: 'mock', model: 'mock-agent-1' }
+  if (body.action) {
+    const pending = pendingActions.get(body.action.id)
+    pendingActions.delete(body.action.id)
+    if (!body.action.approved || !pending) {
+      yield* say('No problem — I’ve left everything as it was.')
+      return
+    }
+    const id = newId('tc')
+    yield { type: 'tool_call', id, name: pending.name, input: pending.input }
+    yield { pause: 500 }
+    const taskId = String(pending.input.taskId ?? '')
+    const task = db.tasks.find((t) => t.id === taskId)
+    db.tasks = db.tasks.filter((t) => t.id !== taskId && t.parentId !== taskId)
+    yield { type: 'tool_result', id, name: pending.name, ok: !!task, summary: task ? `Deleted “${task.title}”` : 'Task not found' }
+    yield* say(task ? `Done — **${task.title}** has been deleted.` : 'I couldn’t find that task anymore.')
+    return
+  }
+
+  const msg = (body.message ?? '').toLowerCase()
+  if (msg.includes('fail')) {
+    yield { type: 'status', text: 'Thinking…' }
+    yield { pause: 400 }
+    yield { type: 'error', message: 'The model provider timed out. Please try again.' }
+    return
+  }
+  if (msg.includes('delete')) {
+    const task = db.tasks.find((t) => !t.parentId && t.status === 'done') ?? db.tasks.find((t) => !t.parentId)
+    if (!task) return yield* say('You have no tasks to delete.')
+    const id = newId('act')
+    pendingActions.set(id, { name: 'delete_task', input: { taskId: task.id } })
+    yield* say('I can delete that for you — I just need your confirmation first.')
+    yield { type: 'confirm', id, name: 'delete_task', input: { taskId: task.id }, summary: `Delete task “${task.title}”` }
+    return
+  }
+  if (msg.includes('cold')) {
+    const id = newId('tc')
+    yield { type: 'status', text: 'Looking at your pipeline…' }
+    yield { type: 'tool_call', id, name: 'list_prospects', input: {} }
+    yield { pause: 600 }
+    const cold = db.prospects.filter((p) => p.stage !== 'won' && p.stage !== 'lost' && (!p.lastContactedAt || Date.now() - new Date(p.lastContactedAt).getTime() > 7 * DAY))
+    yield { type: 'tool_result', id, name: 'list_prospects', ok: true, summary: `${db.prospects.length} prospects, ${cold.length} not contacted in 7+ days` }
+    yield* say(
+      cold.length
+        ? `These deals are going cold:\n\n${cold.map((p) => `- **${p.name}**${p.company ? ` (${p.company})` : ''} — ${p.stage}, ${p.lastContactedAt ? `last contact ${Math.round((Date.now() - new Date(p.lastContactedAt).getTime()) / DAY)} days ago` : 'never contacted'}`).join('\n')}\n\nWant me to schedule follow-ups for them?`
+        : 'Nothing is going cold — every active deal was touched in the last week. 🎉',
+    )
+    return
+  }
+  if (msg.includes('task') && (msg.includes('create') || msg.includes('add') || msg.includes('remind'))) {
+    const id = newId('tc')
+    const title = (body.message ?? '').replace(/^(please )?(create|add)( a)? task( to)?:?/i, '').trim() || 'New task from Copilot'
+    yield { type: 'tool_call', id, name: 'create_task', input: { title, priority: 'medium', dueDate: isoDate(1) } }
+    yield { pause: 500 }
+    const t: TaskRow = { id: newId('t'), title: title.charAt(0).toUpperCase() + title.slice(1), description: null, status: 'todo', priority: 'medium', dueDate: isoDate(1), estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: null, createdAt: iso(), updatedAt: iso() }
+    db.tasks.push(t)
+    yield { type: 'tool_result', id, name: 'create_task', ok: true, summary: `Created “${t.title}” due tomorrow`, data: viewTask(t) }
+    yield* say(`Added **${t.title}** to your tasks, due tomorrow.`)
+    return
+  }
+  if (msg.includes('promise') || msg.includes('acme') || msg.includes('rate') || msg.includes('note')) {
+    yield { type: 'status', text: 'Searching your notes and pipeline…' }
+    const id = newId('tc')
+    yield { type: 'tool_call', id, name: 'search_knowledge', input: { query: body.message } }
+    yield { pause: 700 }
+    const chunks = retrieve(body.message ?? '', 3)
+    yield { type: 'tool_result', id, name: 'search_knowledge', ok: true, summary: `${chunks.length} relevant passages` }
+    yield { type: 'sources', items: toSources(chunks) }
+    yield* say(
+      chunks.length
+        ? `Here’s what I found:\n\n- ${chunks.map((c, i) => `${c.text.split(/[.\n]/).find((s) => s.trim().length > 20)?.trim() ?? c.title} [${i + 1}]`).join('\n- ')}\n\nThe key commitment: send Acme the **revised SOW with a phased timeline by Friday** [1].`
+        : 'I couldn’t find anything about that in your notes.',
+    )
+    return
+  }
+  if (msg.includes('draft') || msg.includes('email')) {
+    const lead = [...db.prospects].filter((p) => p.stage !== 'won' && p.stage !== 'lost').sort((a, b) => viewProspect(b).score - viewProspect(a).score)[0]
+    const id = newId('tc')
+    yield { type: 'tool_call', id, name: 'draft_email', input: { prospectId: lead?.id, purpose: 'follow_up' } }
+    yield { pause: 700 }
+    yield { type: 'tool_result', id, name: 'draft_email', ok: true, summary: `Drafted a follow-up to ${lead?.name ?? 'your lead'}` }
+    yield* say(`Here’s a draft for **${lead?.name}** — I haven’t sent anything:\n\n> **Subject:** Next steps on the ${lead?.company ?? ''} project\n>\n> Hi ${lead?.name.split(' ')[0]},\n>\n> Thanks again for the great conversation. I’ve put together the revised scope with a phased timeline — happy to walk you through it this week.\n>\n> Best,\n> ${db.user.name.split(' ')[0]}`)
+    return
+  }
+  // Default: plan my day
+  yield { type: 'status', text: 'Reviewing your day…' }
+  const ids = [newId('tc'), newId('tc')]
+  yield { type: 'tool_call', id: ids[0], name: 'get_dashboard', input: {} }
+  yield { type: 'tool_call', id: ids[1], name: 'list_follow_ups', input: { status: 'pending' } }
+  yield { pause: 500 }
+  const d = dashboard()
+  yield { type: 'tool_result', id: ids[0], name: 'get_dashboard', ok: true, summary: `${d.tasks.dueToday} due today, ${d.tasks.overdue} overdue` }
+  yield { pause: 250 }
+  yield { type: 'tool_result', id: ids[1], name: 'list_follow_ups', ok: true, summary: `${d.followUps.upcoming.length} pending follow-ups` }
+  // Simulate a provider fallback: a second `start` must not create a new bubble.
+  yield { type: 'start', provider: 'mock-fallback', model: 'mock-agent-2' }
+  const chunks = retrieve('acme sow promised', 1)
+  yield { type: 'sources', items: toSources(chunks) }
+  const todo = d.todayTasks.filter((t) => t.status !== 'done')
+  yield* say(
+    `Here’s a focused plan for today:\n\n${todo.map((t, i) => `${i + 1}. **${t.title}**${t.dueDate && t.dueDate < today() ? ' — overdue' : ''}`).join('\n') || '1. No tasks due — great day to prospect.'}\n\n**Follow-ups:** ${d.followUps.upcoming.slice(0, 2).map((f) => `${f.title} (${f.prospectName})`).join('; ') || 'none'}.\n\nRemember you promised Acme the revised SOW [1]. Block deep work for the chart components after lunch.`,
+  )
+}
+
+async function* say(text: string): AsyncGenerator<AgentEvent | { pause: number }> {
+  const parts = text.match(/[\s\S]{1,6}/g) ?? []
+  for (const p of parts) {
+    yield { type: 'text', delta: p }
+    yield { pause: 14 }
+  }
+}
+
+function chatStream(body: { conversationId?: string; message?: string; action?: { id: string; approved: boolean } }, signal?: AbortSignal | null) {
+  const enc = new TextEncoder()
+  let convId = body.conversationId && db.conversations.some((c) => c.id === body.conversationId) ? body.conversationId : undefined
+  if (!convId) {
+    convId = newId('c')
+    db.conversations.unshift({ id: convId, title: (body.message ?? 'New chat').slice(0, 60), createdAt: iso(), updatedAt: iso() })
+  }
+  const conversationId = convId
+  if (body.message) db.messages.push({ id: newId('m'), conversationId, role: 'user', content: body.message, events: [], createdAt: iso() })
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const events: AgentEvent[] = []
+      let content = ''
+      const send = (e: AgentEvent) => controller.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`))
+      try {
+        send({ type: 'conversation', conversationId })
+        controller.enqueue(enc.encode(': keep-alive\n\n'))
+        for await (const step of agentScript(body)) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+          if ('pause' in step) {
+            await sleep(step.pause)
+            continue
+          }
+          if (step.type === 'text') content += step.delta
+          else events.push(step)
+          send(step)
+        }
+        send({ type: 'done' })
+        events.push({ type: 'done' })
+        controller.close()
+      } catch (e) {
+        controller.error(e)
+      } finally {
+        db.messages.push({ id: newId('m'), conversationId, role: 'assistant', content, events, createdAt: iso() })
+        const conv = db.conversations.find((c) => c.id === conversationId)
+        if (conv) conv.updatedAt = iso()
+        save()
+      }
+    },
+  })
+}
+
+// ── Router ───────────────────────────────────────────────────────────────────
+type Handler = (ctx: { params: string[]; query: URLSearchParams; body: Record<string, unknown>; raw: RequestInit }) => Response | Promise<Response>
+const routes: [string, RegExp, Handler][] = []
+const on = (method: string, path: string, handler: Handler) => routes.push([method, new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), handler])
+
+const authResponse = () => json({ accessToken: TOKEN, user: db.user })
+on('GET', '/health', () => json({ status: 'ok', ai: { enabled: AI_ENABLED } }))
+on('POST', '/auth/login', ({ body }) => (body.password === 'wrong' ? error(401, 'Invalid email or password') : authResponse()))
+on('POST', '/auth/register', ({ body }) => {
+  db = seed()
+  db.user = { ...db.user, name: String(body.name), email: String(body.email) }
+  save()
+  return authResponse()
+})
+on('POST', '/auth/demo', () => {
+  db = seed()
+  save()
+  return authResponse()
+})
+on('GET', '/auth/me', () => json(db.user))
+on('PATCH', '/auth/me', ({ body }) => {
+  db.user = { ...db.user, ...(body as object) }
+  return json(db.user)
+})
+
+// Tasks
+on('GET', '/tasks', ({ query }) => {
+  const q = query.get('q')
+  const parentId = query.get('parentId')
+  const includeDone = query.get('includeDone') !== 'false'
+  const due = query.get('due')
+  const t0 = today()
+  const weekEnd = isoDate(7)
+  const list = db.tasks.filter(
+    (t) =>
+      (parentId ? t.parentId === parentId : !t.parentId) &&
+      (!query.get('status') || t.status === query.get('status')) &&
+      (!query.get('priority') || t.priority === query.get('priority')) &&
+      (!query.get('projectId') || t.projectId === query.get('projectId')) &&
+      (!query.get('prospectId') || t.prospectId === query.get('prospectId')) &&
+      (includeDone || t.status !== 'done') &&
+      matchesQ(q, t.title, t.description) &&
+      (!due ||
+        (due === 'today' && t.dueDate === t0) ||
+        (due === 'overdue' && !!t.dueDate && t.dueDate < t0 && t.status !== 'done') ||
+        (due === 'week' && !!t.dueDate && t.dueDate >= t0 && t.dueDate <= weekEnd) ||
+        (due === 'none' && !t.dueDate)),
+  )
+  return json(list.sort((a, b) => a.position - b.position).map(viewTask))
+})
+on('POST', '/tasks', ({ body }) => {
+  const t: TaskRow = { id: newId('t'), title: String(body.title), description: null, status: 'todo', priority: 'medium', dueDate: null, estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: null, createdAt: iso(), updatedAt: iso(), ...(body as Partial<TaskRow>) }
+  if (t.status === 'done') t.completedAt = iso()
+  db.tasks.push(t)
+  return json(viewTask(t), 201)
+})
+on('POST', '/tasks/reorder', ({ body }) => {
+  for (const item of body.items as { id: string; status: Task['status']; position: number }[]) {
+    const t = db.tasks.find((x) => x.id === item.id)
+    if (!t) continue
+    if (t.status !== item.status) t.completedAt = item.status === 'done' ? iso() : null
+    t.status = item.status
+    t.position = item.position
+  }
+  return ok()
+})
+on('GET', '/tasks/:id', ({ params }) => {
+  const t = db.tasks.find((x) => x.id === params[0])
+  if (!t) return error(404, 'Task not found')
+  return json({ ...viewTask(t), subtasks: db.tasks.filter((s) => s.parentId === t.id).sort((a, b) => a.position - b.position).map(viewTask) })
+})
+on('PATCH', '/tasks/:id', ({ params, body }) => {
+  const t = db.tasks.find((x) => x.id === params[0])
+  if (!t) return error(404, 'Task not found')
+  if (body.status && body.status !== t.status) t.completedAt = body.status === 'done' ? iso() : null
+  Object.assign(t, body, { updatedAt: iso() })
+  return json(viewTask(t))
+})
+on('DELETE', '/tasks/:id', ({ params }) => {
+  db.tasks = db.tasks.filter((t) => t.id !== params[0] && t.parentId !== params[0])
+  return ok()
+})
+
+// Prospects
+on('GET', '/prospects', ({ query }) => {
+  const list = db.prospects.filter((p) => (!query.get('stage') || p.stage === query.get('stage')) && (!query.get('source') || p.source === query.get('source')) && matchesQ(query.get('q'), p.name, p.company, p.email))
+  return json(list.sort((a, b) => PROSPECT_STAGES.indexOf(a.stage) - PROSPECT_STAGES.indexOf(b.stage) || a.position - b.position).map(viewProspect))
+})
+on('POST', '/prospects', ({ body }) => {
+  const stage = (body.stage as ProspectStage) ?? 'lead'
+  const p: ProspectRow = { id: newId('p'), name: String(body.name), company: null, email: null, phone: null, website: null, source: 'other', stage, value: 0, probability: STAGE_PROBABILITY[stage], tags: [], notes: null, lastContactedAt: null, lostReason: null, position: db.prospects.filter((x) => x.stage === stage).length, createdAt: iso(), updatedAt: iso(), ...(body as Partial<ProspectRow>) }
+  db.prospects.push(p)
+  return json(viewProspect(p), 201)
+})
+on('POST', '/prospects/reorder', ({ body }) => {
+  for (const item of body.items as { id: string; stage: ProspectStage; position: number }[]) {
+    const p = db.prospects.find((x) => x.id === item.id)
+    if (!p) continue
+    changeStage(p, item.stage)
+    p.position = item.position
+    p.updatedAt = iso()
+  }
+  return ok()
+})
+on('GET', '/prospects/:id', ({ params }) => {
+  const p = db.prospects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Prospect not found')
+  return json({
+    ...viewProspect(p),
+    activities: db.activities.filter((a) => a.prospectId === p.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
+    followUps: db.followUps.filter((f) => f.prospectId === p.id).sort((a, b) => a.dueAt.localeCompare(b.dueAt)).map(viewFollowUp),
+    tasks: db.tasks.filter((t) => t.prospectId === p.id && !t.parentId).map(viewTask),
+    projects: db.projects.filter((x) => x.prospectId === p.id).map(viewProject),
+  })
+})
+on('PATCH', '/prospects/:id', ({ params, body }) => {
+  const p = db.prospects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Prospect not found')
+  const { stage, probability, ...rest } = body as Partial<ProspectRow>
+  if (stage) changeStage(p, stage, probability)
+  else if (probability !== undefined) p.probability = probability
+  Object.assign(p, rest, { updatedAt: iso() })
+  return json(viewProspect(p))
+})
+on('DELETE', '/prospects/:id', ({ params }) => {
+  db.prospects = db.prospects.filter((p) => p.id !== params[0])
+  db.followUps = db.followUps.filter((f) => f.prospectId !== params[0])
+  db.activities = db.activities.filter((a) => a.prospectId !== params[0])
+  return ok()
+})
+on('GET', '/prospects/:id/activities', ({ params }) => json(db.activities.filter((a) => a.prospectId === params[0]).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))))
+on('POST', '/prospects/:id/activities', ({ params, body }) => {
+  const p = db.prospects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Prospect not found')
+  const a: Activity = { id: newId('a'), prospectId: p.id, type: body.type as Activity['type'], content: String(body.content), occurredAt: (body.occurredAt as string) ?? iso(), createdAt: iso() }
+  db.activities.unshift(a)
+  if (a.type !== 'note' && a.type !== 'stage_change') p.lastContactedAt = a.occurredAt
+  return json(a, 201)
+})
+
+// Follow-ups
+on('GET', '/follow-ups', ({ query }) => {
+  const status = query.get('status') ?? 'pending'
+  const t0 = new Date().toDateString()
+  const list = db.followUps.filter(
+    (f) =>
+      (!query.get('prospectId') || f.prospectId === query.get('prospectId')) &&
+      (status === 'all' ||
+        (status === 'pending' && !f.done) ||
+        (status === 'done' && f.done) ||
+        (status === 'overdue' && !f.done && new Date(f.dueAt).getTime() < Date.now()) ||
+        (status === 'today' && !f.done && new Date(f.dueAt).toDateString() === t0)),
+  )
+  return json(list.sort((a, b) => a.dueAt.localeCompare(b.dueAt)).map(viewFollowUp))
+})
+on('POST', '/follow-ups', ({ body }) => {
+  const f = { id: newId('f'), prospectId: String(body.prospectId), title: String(body.title), channel: (body.channel as FollowUp['channel']) ?? 'email', dueAt: String(body.dueAt), done: false, completedAt: null, createdAt: iso() }
+  db.followUps.push(f)
+  return json(viewFollowUp(f), 201)
+})
+on('PATCH', '/follow-ups/:id', ({ params, body }) => {
+  const f = db.followUps.find((x) => x.id === params[0])
+  if (!f) return error(404, 'Follow-up not found')
+  if (body.done !== undefined) f.completedAt = body.done ? iso() : null
+  Object.assign(f, body)
+  return json(viewFollowUp(f))
+})
+on('DELETE', '/follow-ups/:id', ({ params }) => {
+  db.followUps = db.followUps.filter((f) => f.id !== params[0])
+  return ok()
+})
+
+// Projects
+on('GET', '/projects', ({ query }) => json(db.projects.filter((p) => !query.get('status') || p.status === query.get('status')).map(viewProject)))
+on('POST', '/projects', ({ body }) => {
+  const p = { id: newId('pr'), name: String(body.name), description: null, status: 'planning' as const, prospectId: null, budget: null, hourlyRate: null, color: '#6366f1', startDate: null, dueDate: null, createdAt: iso(), updatedAt: iso(), ...(body as object) }
+  db.projects.push(p)
+  return json(viewProject(p), 201)
+})
+on('GET', '/projects/:id', ({ params }) => {
+  const p = db.projects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Project not found')
+  return json({ ...viewProject(p), tasks: db.tasks.filter((t) => t.projectId === p.id && !t.parentId).sort((a, b) => a.position - b.position).map(viewTask) })
+})
+on('PATCH', '/projects/:id', ({ params, body }) => {
+  const p = db.projects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Project not found')
+  Object.assign(p, body, { updatedAt: iso() })
+  return json(viewProject(p))
+})
+on('DELETE', '/projects/:id', ({ params }) => {
+  db.projects = db.projects.filter((p) => p.id !== params[0])
+  return ok()
+})
+
+// Time
+on('GET', '/time-entries/running', () => {
+  const r = db.time.find((e) => !e.endedAt)
+  return r ? json(viewTime(r)) : json(null)
+})
+on('POST', '/time-entries/start', ({ body }) => {
+  stopRunning()
+  const e: MockDb['time'][number] = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), startedAt: iso(), endedAt: null, createdAt: iso() }
+  if (e.taskId && !e.projectId) e.projectId = db.tasks.find((t) => t.id === e.taskId)?.projectId ?? null
+  db.time.push(e)
+  return json(viewTime(e), 201)
+})
+on('POST', '/time-entries/stop', () => {
+  const r = stopRunning()
+  return json(r ? viewTime(r) : null)
+})
+on('GET', '/time-entries', ({ query }) => {
+  const from = query.get('from')
+  const to = query.get('to')
+  const list = db.time.filter((e) => {
+    const d = isoDate(Math.round((new Date(e.startedAt).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY))
+    return (!from || d >= from) && (!to || d <= to) && (!query.get('projectId') || e.projectId === query.get('projectId')) && (!query.get('taskId') || e.taskId === query.get('taskId'))
+  })
+  return json(list.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(viewTime))
+})
+on('POST', '/time-entries', ({ body }) => {
+  const e = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), startedAt: String(body.startedAt), endedAt: String(body.endedAt), createdAt: iso() }
+  db.time.push(e)
+  return json(viewTime(e), 201)
+})
+on('PATCH', '/time-entries/:id', ({ params, body }) => {
+  const e = db.time.find((x) => x.id === params[0])
+  if (!e) return error(404, 'Entry not found')
+  Object.assign(e, body)
+  return json(viewTime(e))
+})
+on('DELETE', '/time-entries/:id', ({ params }) => {
+  db.time = db.time.filter((e) => e.id !== params[0])
+  return ok()
+})
+
+// Dashboard & search
+on('GET', '/dashboard', () => json(dashboard()))
+on('GET', '/search', ({ query }) => {
+  const q = query.get('q') ?? ''
+  return json({
+    tasks: db.tasks.filter((t) => matchesQ(q, t.title, t.description)).slice(0, 5).map(viewTask),
+    prospects: db.prospects.filter((p) => matchesQ(q, p.name, p.company, p.email)).slice(0, 5).map(viewProspect),
+    projects: db.projects.filter((p) => matchesQ(q, p.name, p.description)).slice(0, 5).map(viewProject),
+  })
+})
+
+// Knowledge
+on('GET', '/knowledge', ({ query }) =>
+  json(
+    db.docs
+      .filter((d) => (!query.get('kind') || d.kind === query.get('kind')) && (!query.get('prospectId') || d.prospectId === query.get('prospectId')) && (!query.get('projectId') || d.projectId === query.get('projectId')) && matchesQ(query.get('q'), d.title, d.content, d.tags.join(' ')))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(viewDocSummary),
+  ),
+)
+on('POST', '/knowledge/upload', async ({ raw }) => {
+  const form = raw.body as FormData
+  const file = form.get('file') as File | null
+  if (!file) return error(400, 'file is required')
+  if (file.size > 2 * 1024 * 1024) return error(413, 'File too large (max 2 MB)')
+  const d: DocRow = { id: newId('d'), title: file.name.replace(/\.[^.]+$/, ''), kind: (form.get('kind') as DocRow['kind']) || 'other', content: await file.text(), tags: [], prospectId: (form.get('prospectId') as string) || null, projectId: (form.get('projectId') as string) || null, createdAt: iso(), updatedAt: iso() }
+  db.docs.push(d)
+  return json(viewDoc(d), 201)
+})
+on('POST', '/knowledge', ({ body }) => {
+  const d: DocRow = { id: newId('d'), title: String(body.title), kind: 'note', content: '', tags: [], prospectId: null, projectId: null, createdAt: iso(), updatedAt: iso(), ...(body as Partial<DocRow>) }
+  db.docs.push(d)
+  return json(viewDoc(d), 201)
+})
+on('GET', '/knowledge/:id', ({ params }) => {
+  const d = db.docs.find((x) => x.id === params[0])
+  return d ? json(viewDoc(d)) : error(404, 'Document not found')
+})
+on('PATCH', '/knowledge/:id', ({ params, body }) => {
+  const d = db.docs.find((x) => x.id === params[0])
+  if (!d) return error(404, 'Document not found')
+  Object.assign(d, body, { updatedAt: iso() })
+  return json(viewDoc(d))
+})
+on('DELETE', '/knowledge/:id', ({ params }) => {
+  db.docs = db.docs.filter((d) => d.id !== params[0])
+  return ok()
+})
+
+// AI
+const aiOff = () => error(503, 'AI is not configured', 'AI_DISABLED')
+on('GET', '/ai/status', () => json(AI_ENABLED ? { enabled: true, providers: ['mock', 'mock-fallback'], primary: 'mock' } : { enabled: false, providers: [], primary: null }))
+on('GET', '/ai/conversations', () => json([...db.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))))
+on('GET', '/ai/conversations/:id', ({ params }) => {
+  const c = db.conversations.find((x) => x.id === params[0])
+  return c ? json({ ...c, messages: db.messages.filter((m) => m.conversationId === c.id) }) : error(404, 'Conversation not found')
+})
+on('DELETE', '/ai/conversations/:id', ({ params }) => {
+  db.conversations = db.conversations.filter((c) => c.id !== params[0])
+  db.messages = db.messages.filter((m) => m.conversationId !== params[0])
+  return ok()
+})
+on('POST', '/ai/insights/prospect/:id', async ({ params }) => {
+  await sleep(900)
+  const p = db.prospects.find((x) => x.id === params[0])
+  if (!p) return error(404, 'Prospect not found')
+  const v = viewProspect(p)
+  return json({
+    summary: `${p.name}${p.company ? ` at ${p.company}` : ''} is in **${p.stage}** with an estimated ${db.user.currency} ${p.value.toLocaleString()} deal. ${p.notes ?? ''}`,
+    score: v.score,
+    nextSteps: ['Confirm decision timeline and who signs off', 'Send a concise recap of agreed scope', 'Schedule a follow-up within 3 days'],
+    risks: p.lastContactedAt && Date.now() - new Date(p.lastContactedAt).getTime() > 7 * DAY ? ['No contact in over a week — momentum is fading'] : ['Budget not yet confirmed in writing'],
+  })
+})
+on('POST', '/ai/briefing', async () => {
+  await sleep(1100)
+  const d = dashboard()
+  const first = db.user.name.split(' ')[0]
+  return json({
+    greeting: `Good to see you, ${first}.`,
+    summary: `You have ${d.tasks.dueToday} task${d.tasks.dueToday === 1 ? '' : 's'} due today and ${d.tasks.overdue} overdue. Your weighted pipeline sits at ${db.user.currency} ${d.prospects.weightedValue.toLocaleString()}.`,
+    focus: [
+      { title: 'Send revised SOW to Acme', reason: 'You promised it by Friday and the deal is in negotiation.', taskId: 't1' },
+      { title: 'Nudge Nordlicht on proposal v2', reason: 'No reply in 9 days — risk of going cold.', prospectId: 'p2' },
+      { title: 'Invoice Lattice milestone 2', reason: 'Overdue by a day; cash flow matters.', taskId: 't2' },
+    ],
+    warnings: d.tasks.overdue ? [`${d.tasks.overdue} task(s) overdue`] : [],
+  })
+})
+on('POST', '/ai/tasks/:id/breakdown', async ({ params, body }) => {
+  await sleep(900)
+  const parent = db.tasks.find((t) => t.id === params[0])
+  if (!parent) return error(404, 'Task not found')
+  const subtasks = [
+    { title: `Outline: ${parent.title}`, estimateMinutes: 20 },
+    { title: 'Gather inputs and references', estimateMinutes: 30 },
+    { title: 'Do the core work', estimateMinutes: 90 },
+    { title: 'Review and polish', estimateMinutes: 25 },
+  ]
+  const created: Task[] = []
+  if (body.create !== false) {
+    for (const s of subtasks) {
+      const t: TaskRow = { ...parent, id: newId('t'), title: s.title, description: null, status: 'todo', estimateMinutes: s.estimateMinutes, parentId: parent.id, tags: [], position: db.tasks.length, completedAt: null, dueDate: null, createdAt: iso(), updatedAt: iso() }
+      db.tasks.push(t)
+      created.push(viewTask(t))
+    }
+  }
+  return json({ subtasks, created })
+})
+on('POST', '/ai/draft-email', async ({ body }) => {
+  await sleep(900)
+  const p = db.prospects.find((x) => x.id === body.prospectId)
+  const first = p?.name.split(' ')[0] ?? 'there'
+  const purpose = String(body.purpose)
+  const subject = { follow_up: 'Following up', proposal: `Proposal for ${p?.company ?? 'your project'}`, intro: 'Quick introduction', thank_you: 'Thank you!', custom: 'Quick note' }[purpose] ?? 'Quick note'
+  return json({ subject, body: `Hi ${first},\n\n${body.notes ? `${String(body.notes)}\n\n` : ''}I wanted to follow up on our last conversation and share next steps. Would a 20-minute call this week work?\n\nBest,\n${db.user.name.split(' ')[0]}` })
+})
+on('GET', '/ai/rag/stats', () => json({ chunks: corpus().length * 2, documents: corpus().length, lastSyncedAt: db.lastSyncedAt, embedder: 'mock-embed-384' }))
+on('POST', '/ai/rag/search', async ({ body }) => {
+  const t0 = performance.now()
+  await sleep(350)
+  const query = String(body.query ?? '')
+  const results = retrieve(query, Number(body.k ?? 8), body.sourceTypes as string[] | undefined)
+  return json({ query, rewrittenQueries: [query, `${query} notes`, `what did the client say about ${query}`], results, timingsMs: { rewrite: 82, bm25: 4, dense: 31, fusion: 1, rerank: 118, total: Math.round(performance.now() - t0) } })
+})
+on('POST', '/ai/rag/reindex', async () => {
+  await sleep(1200)
+  db.lastSyncedAt = iso()
+  return json({ ok: true, documents: corpus().length })
+})
+on('POST', '/ai/chat', ({ body, raw }) =>
+  new Response(chatStream(body as Parameters<typeof chatStream>[0], raw.signal), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+)
+
+const PUBLIC = new Set(['/health', '/auth/login', '/auth/register', '/auth/demo'])
+
+export async function mockFetch(input: string, init: RequestInit): Promise<Response> {
+  const url = new URL(input, window.location.origin)
+  const path = url.pathname.replace(/^.*?\/api/, '') || '/'
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  await sleep(method === 'GET' ? 120 + Math.random() * 180 : 160)
+
+  const headers = new Headers(init.headers)
+  if (!PUBLIC.has(path) && headers.get('Authorization') !== `Bearer ${TOKEN}`) return error(401, 'Unauthorized')
+  if (path.startsWith('/ai/') && path !== '/ai/status' && !AI_ENABLED) return aiOff()
+
+  for (const [m, re, handler] of routes) {
+    if (m !== method) continue
+    const match = re.exec(path)
+    if (!match) continue
+    let body: Record<string, unknown> = {}
+    if (typeof init.body === 'string' && init.body) body = JSON.parse(init.body) as Record<string, unknown>
+    const res = await handler({ params: match.slice(1).map(decodeURIComponent), query: url.searchParams, body, raw: init })
+    if (method !== 'GET' && path !== '/ai/chat') save()
+    return res
+  }
+  return error(404, `No mock for ${method} ${path}`)
+}

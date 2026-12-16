@@ -1,0 +1,10 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": ".e2e-spec.ts$",
+  "transform": { "^.+\\.(t|j)s$": "<rootDir>/esm-transformer.js" },
+  "transformIgnorePatterns": ["/node_modules/(?!(@nestjs|uuid)/)"],
+  "setupFiles": ["<rootDir>/setup-env.ts"],
+  "testTimeout": 30000
+}

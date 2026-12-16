@@ -1,0 +1,33 @@
+{
+  "now": "2026-12-16T10:00:00Z",
+  "timezone": "UTC",
+  "queries": [
+    {"q": "what did I promise Acme?", "relevant": {"doc:acme-call-notes": 2, "activity:a1": 1, "task:t1": 1}},
+    {"q": "what's my rate for logo design", "relevant": {"doc:rate-card": 2}},
+    {"q": "summarise the call with Bob", "relevant": {"activity:a3": 2, "activity:a4": 1}},
+    {"q": "how much is the maintenance retainer", "relevant": {"doc:rate-card": 2, "activity:a8": 2}},
+    {"q": "Acme payment terms milestones", "relevant": {"doc:acme-call-notes": 2, "activity:a1": 2, "doc:acme-proposal": 2}},
+    {"q": "Nova accessibility requirements", "relevant": {"doc:nova-meeting": 2, "task:t2": 1, "prospect:p-nova": 1}},
+    {"q": "Greenleaf case study results", "relevant": {"doc:greenleaf-case": 2, "activity:a6": 1}},
+    {"q": "follow-up email template for proposals", "relevant": {"doc:followup-template": 2}},
+    {"q": "do I sign NDAs?", "relevant": {"doc:nda-policy": 2, "activity:a5": 1}},
+    {"q": "Bluebird discount request", "relevant": {"activity:a3": 2, "prospect:p-bluebird": 1}},
+    {"q": "what is out of scope for the bakery project", "relevant": {"doc:bluebird-sow": 2}},
+    {"q": "when does the Acme website launch", "relevant": {"doc:acme-proposal": 2}},
+    {"q": "why did we lose Orbit Logistics", "relevant": {"activity:a7": 2, "prospect:p-orbit": 2}},
+    {"q": "how many revision rounds do I include", "relevant": {"doc:process": 2, "doc:rate-card": 1, "doc:bluebird-sow": 1, "doc:acme-proposal": 1}},
+    {"q": "testimonial from Greenleaf", "relevant": {"activity:a6": 2, "doc:greenleaf-case": 1}},
+    {"q": "when will Acme decide on the proposal", "relevant": {"activity:a2": 2}},
+    {"q": "Nina security questionnaire status", "relevant": {"activity:a9": 2, "doc:nova-meeting": 1}},
+    {"q": "surcharge for urgent rush jobs", "relevant": {"doc:rate-card": 2}},
+    {"q": "Shopify pickup scheduling", "relevant": {"doc:bluebird-sow": 2, "task:t3": 1, "project:pr-bluebird": 1}},
+    {"q": "moodboard deadline for Acme", "relevant": {"doc:acme-call-notes": 2, "task:t1": 2}},
+    {"q": "design system storybook figma", "relevant": {"doc:nova-meeting": 2, "task:t2": 2}},
+    {"q": "what deposit do new clients pay", "relevant": {"doc:rate-card": 2, "doc:acme-call-notes": 1}}
+  ],
+  "negatives": [
+    "what's the weather in Paris tomorrow",
+    "best lasagna recipe",
+    "who won the football world cup"
+  ]
+}

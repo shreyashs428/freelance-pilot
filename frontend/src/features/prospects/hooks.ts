@@ -1,0 +1,179 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { api, type ReorderProspectItem } from '@/lib/api'
+import { STAGE_META } from '@/lib/constants'
+import { patchListItems, removeListItems, rollback, snapshot, toastError } from '@/lib/optimistic'
+import { invalidateScopes } from '@/lib/query-client'
+import { qk, SCOPES } from '@/lib/query-keys'
+import type {
+  ActivityInput,
+  FollowUp,
+  FollowUpInput,
+  FollowUpPatch,
+  FollowUpStatusFilter,
+  ID,
+  Prospect,
+  ProspectDetail,
+  ProspectFilters,
+  ProspectInput,
+} from '@/types'
+
+export function useProspects(filters: ProspectFilters = {}) {
+  return useQuery({ queryKey: qk.prospects(filters), queryFn: () => api.prospects.list(filters) })
+}
+
+export function useProspect(id: ID | undefined) {
+  return useQuery({ queryKey: qk.prospect(id ?? ''), queryFn: () => api.prospects.get(id as ID), enabled: !!id })
+}
+
+export function useCreateProspect() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: ProspectInput) => api.prospects.create(input),
+    onSuccess: (p) => {
+      invalidateScopes(qc, SCOPES.prospects)
+      toast.success('Prospect added', { description: p.company ? `${p.name} · ${p.company}` : p.name })
+    },
+    onError: (e) => toastError(e, 'Couldn’t add the prospect'),
+  })
+}
+
+export function useUpdateProspect() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: ID; patch: Partial<ProspectInput> }) => api.prospects.update(id, patch),
+    onMutate: async ({ id, patch }) => {
+      const snap = await snapshot(qc, ['prospects', 'prospect'])
+      patchListItems<Prospect>(qc, 'prospects', id, (p) => ({ ...p, ...patch }) as Prospect)
+      qc.setQueryData<ProspectDetail>(qk.prospect(id), (old) => (old ? ({ ...old, ...patch } as ProspectDetail) : old))
+      return { snap }
+    },
+    onError: (e, _v, ctx) => {
+      rollback(qc, ctx?.snap)
+      toastError(e, 'Couldn’t update the prospect')
+    },
+    onSettled: () => invalidateScopes(qc, [...SCOPES.prospects, ...SCOPES.activities]),
+  })
+}
+
+export function useDeleteProspect() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: ID) => api.prospects.remove(id),
+    onMutate: async (id) => {
+      const snap = await snapshot(qc, ['prospects'])
+      removeListItems(qc, 'prospects', id)
+      return { snap }
+    },
+    onError: (e, _v, ctx) => {
+      rollback(qc, ctx?.snap)
+      toastError(e, 'Couldn’t delete the prospect')
+    },
+    onSuccess: () => toast.success('Prospect deleted'),
+    onSettled: () => invalidateScopes(qc, SCOPES.prospects),
+  })
+}
+
+export function useReorderProspects(filters: ProspectFilters) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ items }: { items: ReorderProspectItem[]; next: Prospect[] }) => api.prospects.reorder(items),
+    onMutate: async ({ next }) => {
+      const snap = await snapshot(qc, ['prospects'])
+      qc.setQueryData(qk.prospects(filters), next)
+      return { snap }
+    },
+    onError: (e, _v, ctx) => {
+      rollback(qc, ctx?.snap)
+      toastError(e, 'Couldn’t move the deal — changes were reverted')
+    },
+    onSettled: () => invalidateScopes(qc, [...SCOPES.prospects, ...SCOPES.activities]),
+  })
+}
+
+/** Stage change through PATCH (logs a stage_change activity server-side). */
+export function useMoveProspectStage() {
+  const update = useUpdateProspect()
+  return {
+    ...update,
+    move: (p: Prospect, stage: Prospect['stage'], onWon?: () => void) => {
+      if (p.stage === stage) return
+      update.mutate(
+        { id: p.id, patch: { stage } },
+        {
+          onSuccess: () => {
+            if (stage === 'won') {
+              onWon?.()
+              toast.success(`Deal won — ${p.name}`, { description: 'Nice work! 🎉' })
+            } else toast.success(`Moved to ${STAGE_META[stage].label}`, { description: p.name })
+          },
+        },
+      )
+    },
+  }
+}
+
+export function useAddActivity(prospectId: ID) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: ActivityInput) => api.prospects.addActivity(prospectId, input),
+    onSuccess: () => {
+      invalidateScopes(qc, SCOPES.activities)
+      toast.success('Activity logged')
+    },
+    onError: (e) => toastError(e, 'Couldn’t log the activity'),
+  })
+}
+
+export function useFollowUps(params: { status?: FollowUpStatusFilter; prospectId?: ID } = {}) {
+  return useQuery({ queryKey: qk.followUps(params), queryFn: () => api.followUps.list(params) })
+}
+
+export function useCreateFollowUp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: FollowUpInput) => api.followUps.create(input),
+    onSuccess: () => {
+      invalidateScopes(qc, SCOPES.followUps)
+      toast.success('Follow-up scheduled')
+    },
+    onError: (e) => toastError(e, 'Couldn’t schedule the follow-up'),
+  })
+}
+
+export function useUpdateFollowUp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: ID; patch: FollowUpPatch }) => api.followUps.update(id, patch),
+    onMutate: async ({ id, patch }) => {
+      const snap = await snapshot(qc, ['follow-ups', 'prospect', 'dashboard'])
+      const apply = (f: FollowUp): FollowUp => ({
+        ...f,
+        ...patch,
+        completedAt: patch.done === undefined ? f.completedAt : patch.done ? new Date().toISOString() : null,
+      })
+      patchListItems<FollowUp>(qc, 'follow-ups', id, apply)
+      qc.setQueriesData<ProspectDetail>({ queryKey: ['prospect'] }, (old) =>
+        old?.followUps ? { ...old, followUps: old.followUps.map((f) => (f.id === id ? apply(f) : f)) } : old,
+      )
+      return { snap }
+    },
+    onError: (e, _v, ctx) => {
+      rollback(qc, ctx?.snap)
+      toastError(e, 'Couldn’t update the follow-up')
+    },
+    onSettled: () => invalidateScopes(qc, SCOPES.followUps),
+  })
+}
+
+export function useDeleteFollowUp() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: ID) => api.followUps.remove(id),
+    onSuccess: () => {
+      invalidateScopes(qc, SCOPES.followUps)
+      toast.success('Follow-up removed')
+    },
+    onError: (e) => toastError(e),
+  })
+}

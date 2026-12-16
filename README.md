@@ -1,0 +1,100 @@
+# FreelancePilot
+
+A task manager and prospect (lead → client) pipeline for freelancers, with an **agentic, retrieval-augmented AI copilot** that can read and change your data through tools.
+
+| Service | Stack | Port |
+|---|---|---|
+| [`frontend/`](frontend/README.md) | React 19, Vite, TypeScript, Tailwind 4, TanStack Query, motion, dnd-kit, Recharts | 5173 |
+| [`backend/`](backend/README.md) | NestJS 12, TypeORM, SQLite (better-sqlite3), JWT, Swagger | 3000 |
+| [`ai-service/`](ai-service/README.md) | FastAPI, Claude / Groq / Gemini with fallback, hybrid RAG on SQLite FTS5 + vectors | 8000 |
+
+```
+Browser ──► React (5173) ──/api──► NestJS (3000) ──X-Internal-Key──► FastAPI agent (8000)
+                                   │  SQLite: users, tasks, prospects,      │  LLM providers (Claude → Groq → Gemini)
+                                   │  follow-ups, projects, time, docs,     │  RAG index (SQLite FTS5 + embeddings)
+                                   │  conversations                         │
+                                   ◄──────── tools call the REST API with the user's own JWT ────┘
+```
+
+## What it does
+
+- **Tasks:** kanban board and list, drag and drop, quick-add syntax (`Send invoice !high @tomorrow #billing`), subtasks, priorities, due dates, time tracked per task.
+- **Prospects:** pipeline board from lead to won/lost, deal value and probability, a computed lead score, activity timeline (calls, emails, meetings, proposals), follow-up reminders.
+- **Projects and time:** projects linked to clients, budgets, a live timer, manual entries, billable hours and earnings at your rate.
+- **Knowledge base:** proposals, rate cards, SOWs, meeting notes and templates. These, plus your CRM notes and activity history, feed the AI's retrieval index.
+- **Dashboard:** pipeline value, weighted value, win rate, revenue by month, hours this week, today's tasks and follow-ups.
+- **AI copilot** (only shown when an AI key is configured):
+  - Agent loop with 30+ tools: plans your day, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails.
+  - Streams its steps live and asks before anything destructive (delete, bulk change).
+  - Answers from your own data with numbered citations (advanced RAG, see below).
+  - Prospect insights, daily briefing, AI task breakdown, email drafts.
+- **Polish:** dark and light themes, command palette (Ctrl+K), keyboard shortcuts (`?`), animations that respect reduced-motion, mobile layout.
+
+The app works fully with **no AI key**: AI surfaces are hidden, and retrieval still runs locally.
+
+## AI architecture in one paragraph
+
+The FastAPI service runs a provider-agnostic **tool-use agent loop** (Claude via the official SDK, Groq and Gemini over REST, with automatic fallback). Tools call the NestJS API with the end user's JWT, so the agent can only touch that user's data. Retrieval is **agentic RAG**: an adaptive router decides when to retrieve; queries get self-querying metadata filters, multi-query rewriting and HyDE; search is **hybrid BM25 (SQLite FTS5) + dense embeddings** fused with **Reciprocal Rank Fusion**, then **LLM listwise reranking**, **MMR** diversification and **small-to-big** context assembly with **contextual chunk headers**. The index syncs incrementally with content hashes and tombstones, is isolated per user, and answers carry `[n]` citations that are checked after generation. An offline eval reports Recall@k, MRR and nDCG. Full write-up: [ai-service/README.md](ai-service/README.md#ai-architecture--rag).
+
+## Run it on Windows
+
+Needs **Node.js 22+** and **Python 3.11+** (`py --version`).
+
+```powershell
+git clone https://github.com/shreyashs428/freelance-pilot.git
+cd freelance-pilot
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # installs everything, creates .env files
+```
+
+Then edit the two `.env` files:
+
+1. `backend\.env` and `ai-service\.env`: set the **same** random string as `AI_SERVICE_KEY` in both, and set `JWT_SECRET` in `backend\.env`.
+2. `ai-service\.env`: add any AI key you have (`ANTHROPIC_API_KEY`, `GROQ_API_KEY` or `GEMINI_API_KEY`). Leave them empty to run without AI.
+
+Start everything:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
+```
+
+Open http://localhost:5173 and press **Try the demo** for an account filled with sample data.
+
+<details><summary>Manual steps (three terminals)</summary>
+
+```powershell
+# 1) AI service
+cd ai-service; py -m venv .venv; .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt; copy .env.example .env
+uvicorn app.main:app --reload --port 8000
+
+# 2) Backend
+cd backend; npm install; copy .env.example .env; npm run start:dev
+
+# 3) Frontend
+cd frontend; npm install; npm run dev
+```
+</details>
+
+## Run it on macOS / Linux
+
+```bash
+(cd ai-service && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && cp .env.example .env)
+(cd backend && npm install && cp .env.example .env)
+(cd frontend && npm install)
+./scripts/dev.sh
+```
+
+## Tests
+
+```powershell
+cd backend;    npm test; npm run test:e2e
+cd frontend;   npm test; npm run build
+cd ai-service; .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt; .\.venv\Scripts\pytest -q
+cd ai-service; .\.venv\Scripts\python.exe -m app.rag.eval        # retrieval quality report
+```
+
+## Docs
+
+- [docs/API_CONTRACT.md](docs/API_CONTRACT.md): every route, entity and streaming event shared by the three services.
+- [docs/IMPROVEMENT_LOG.md](docs/IMPROVEMENT_LOG.md): what each improvement and bug-fix round found and changed.
+- Swagger UI at http://localhost:3000/api/docs while the backend runs.

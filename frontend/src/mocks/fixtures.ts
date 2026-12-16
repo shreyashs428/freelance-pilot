@@ -1,0 +1,153 @@
+// Dev-only fixture data for VITE_MOCK=true. Never imported by production code paths.
+import type {
+  Activity,
+  Conversation,
+  ChatMessage,
+  FollowUp,
+  KnowledgeDoc,
+  Project,
+  Prospect,
+  Task,
+  TimeEntry,
+  User,
+} from '@/types'
+
+const DAY = 86_400_000
+const now = () => Date.now()
+export const iso = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
+export const isoDate = (offsetDays = 0) => {
+  const d = new Date(now() + offsetDays * DAY)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const at = (offsetDays: number, hour: number, minute = 0) => {
+  const d = new Date(now() + offsetDays * DAY)
+  d.setHours(hour, minute, 0, 0)
+  return d.toISOString()
+}
+
+export type TaskRow = Omit<Task, 'projectName' | 'prospectName' | 'subtaskCount' | 'subtaskDoneCount' | 'trackedMinutes'>
+export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskCount'>
+export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes'>
+export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes'>
+export type FollowUpRow = Omit<FollowUp, 'prospectName'>
+export type DocRow = Omit<KnowledgeDoc, 'prospectName' | 'projectName' | 'wordCount'>
+
+export interface MockDb {
+  user: User
+  tasks: TaskRow[]
+  prospects: ProspectRow[]
+  activities: Activity[]
+  followUps: FollowUpRow[]
+  projects: ProjectRow[]
+  time: TimeRow[]
+  docs: DocRow[]
+  conversations: Conversation[]
+  messages: ChatMessage[]
+  lastSyncedAt: string
+}
+
+export function seed(): MockDb {
+  const created = iso(-60 * DAY)
+  const user: User = { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', createdAt: created }
+
+  const p = (id: string, name: string, company: string | null, stage: Prospect['stage'], value: number, probability: number, source: Prospect['source'], extra: Partial<ProspectRow> = {}): ProspectRow => ({
+    id, name, company, email: `${name.split(' ')[0].toLowerCase()}@${(company ?? 'mail').toLowerCase().replace(/[^a-z]/g, '')}.com`, phone: null, website: company ? `https://${company.toLowerCase().replace(/[^a-z]/g, '')}.com` : null,
+    source, stage, value, probability, tags: [], notes: null, lastContactedAt: null, lostReason: null, position: 0, createdAt: created, updatedAt: created, ...extra,
+  })
+  const prospects: ProspectRow[] = [
+    p('p1', 'Maya Chen', 'Acme Corp', 'negotiation', 18000, 75, 'referral', { tags: ['saas', 'redesign'], notes: 'Wants the dashboard redesign shipped before their Q1 board meeting. Budget approved; legal reviewing the MSA.', lastContactedAt: iso(-2 * DAY), position: 0 }),
+    p('p2', 'Jonas Weber', 'Nordlicht GmbH', 'proposal', 12500, 50, 'linkedin', { tags: ['ecommerce'], notes: 'Shopify headless migration. Sent proposal v2 with phased pricing.', lastContactedAt: iso(-9 * DAY), position: 0 }),
+    p('p3', 'Priya Natarajan', 'Bloom Health', 'qualified', 22000, 30, 'website', { tags: ['healthcare', 'mobile'], notes: 'React Native app for patient check-ins. HIPAA questions pending.', lastContactedAt: iso(-4 * DAY), position: 0 }),
+    p('p4', 'Sam Okafor', 'Fieldnote', 'contacted', 6000, 20, 'cold_outreach', { tags: ['marketing-site'], lastContactedAt: iso(-16 * DAY), position: 0 }),
+    p('p5', 'Lucía Romero', 'Studio Pez', 'lead', 4500, 10, 'upwork', { tags: ['branding'], position: 0 }),
+    p('p6', 'Tom Becker', 'Lattice Labs', 'won', 15000, 100, 'referral', { tags: ['saas'], lastContactedAt: iso(-20 * DAY), position: 0 }),
+    p('p7', 'Hana Sato', 'Kumo Analytics', 'lost', 9000, 0, 'linkedin', { lostReason: 'Went with an in-house team', position: 0 }),
+    p('p8', 'Diego Alvarez', 'Ruta Logistics', 'lead', 8000, 10, 'referral', { tags: ['dashboard'], position: 1 }),
+    p('p9', 'Grace Kim', 'Northwind', 'proposal', 9500, 50, 'website', { lastContactedAt: iso(-3 * DAY), position: 1 }),
+  ]
+
+  const projects: ProjectRow[] = [
+    { id: 'pr1', name: 'Lattice dashboard v2', description: 'Analytics dashboard rebuild with new design system.', status: 'active', prospectId: 'p6', budget: 15000, hourlyRate: 110, color: '#6366f1', startDate: isoDate(-25), dueDate: isoDate(21), createdAt: created, updatedAt: created },
+    { id: 'pr2', name: 'Acme discovery sprint', description: 'Two-week discovery and prototype.', status: 'planning', prospectId: 'p1', budget: 4000, hourlyRate: null, color: '#a855f7', startDate: isoDate(3), dueDate: isoDate(17), createdAt: created, updatedAt: created },
+    { id: 'pr3', name: 'Portfolio refresh', description: 'Own site: case studies and new pricing page.', status: 'on_hold', prospectId: null, budget: null, hourlyRate: null, color: '#14b8a6', startDate: null, dueDate: null, createdAt: created, updatedAt: created },
+  ]
+
+  let pos = 0
+  const t = (id: string, title: string, status: Task['status'], priority: Task['priority'], dueOffset: number | null, extra: Partial<TaskRow> = {}): TaskRow => ({
+    id, title, description: null, status, priority, dueDate: dueOffset === null ? null : isoDate(dueOffset), estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: pos++,
+    completedAt: status === 'done' ? iso(-DAY) : null, createdAt: created, updatedAt: created, ...extra,
+  })
+  const tasks: TaskRow[] = [
+    t('t1', 'Send revised SOW to Acme', 'todo', 'urgent', 0, { prospectId: 'p1', tags: ['sales'], estimateMinutes: 45, description: 'Include the phased timeline and updated payment terms (40/40/20).' }),
+    t('t2', 'Invoice Lattice for milestone 2', 'todo', 'high', -1, { projectId: 'pr1', tags: ['billing'], estimateMinutes: 20 }),
+    t('t3', 'Build chart components', 'in_progress', 'high', 2, { projectId: 'pr1', tags: ['dev'], estimateMinutes: 480 }),
+    t('t4', 'Design token audit', 'review', 'medium', 1, { projectId: 'pr1', tags: ['design'] }),
+    t('t5', 'Follow up with Nordlicht on proposal', 'todo', 'medium', 0, { prospectId: 'p2', tags: ['sales'] }),
+    t('t6', 'Write Bloom Health HIPAA FAQ', 'todo', 'medium', 4, { prospectId: 'p3' }),
+    t('t7', 'Update portfolio case study', 'todo', 'low', 10, { projectId: 'pr3', tags: ['marketing'] }),
+    t('t8', 'Set up staging environment', 'done', 'medium', -3, { projectId: 'pr1', tags: ['dev'] }),
+    t('t9', 'Quarterly tax estimate', 'todo', 'high', 6, { tags: ['admin'] }),
+    t('t10', 'Prepare Acme kickoff agenda', 'todo', 'medium', 5, { projectId: 'pr2', prospectId: 'p1' }),
+    t('t3a', 'Line chart', 'done', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
+    t('t3b', 'Bar chart with stacking', 'in_progress', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
+    t('t3c', 'Tooltip + legend', 'todo', 'medium', null, { parentId: 't3', projectId: 'pr1' }),
+  ]
+
+  const a = (id: string, prospectId: string, type: Activity['type'], content: string, daysAgo: number): Activity => ({ id, prospectId, type, content, occurredAt: iso(-daysAgo * DAY), createdAt: iso(-daysAgo * DAY) })
+  const activities: Activity[] = [
+    a('a1', 'p1', 'call', 'Call with Maya: confirmed scope for dashboard redesign. I promised to send the revised SOW with a phased timeline by Friday.', 2),
+    a('a2', 'p1', 'stage_change', 'Stage changed from proposal to negotiation', 5),
+    a('a3', 'p1', 'proposal', 'Sent proposal: 3 phases, $18k total, 8 weeks.', 8),
+    a('a4', 'p2', 'email', 'Sent proposal v2 with phased pricing; Jonas said he will review with the CTO.', 9),
+    a('a5', 'p3', 'meeting', 'Discovery meeting. They need HIPAA-compliant hosting; asked for case studies in healthcare.', 4),
+    a('a6', 'p4', 'email', 'Cold intro email about their marketing site performance.', 16),
+    a('a7', 'p6', 'stage_change', 'Stage changed from negotiation to won', 20),
+    a('a8', 'p9', 'proposal', 'Sent proposal for Northwind customer portal.', 3),
+  ]
+
+  const f = (id: string, prospectId: string, title: string, channel: FollowUp['channel'], dueAt: string, done = false): FollowUpRow => ({ id, prospectId, title, channel, dueAt, done, completedAt: done ? iso(-DAY) : null, createdAt: created })
+  const followUps: FollowUpRow[] = [
+    f('f1', 'p2', 'Check in on proposal v2', 'email', at(-2, 10)),
+    f('f2', 'p1', 'Confirm MSA redlines with legal', 'call', at(0, 15, 30)),
+    f('f3', 'p3', 'Send healthcare case study', 'email', at(1, 9)),
+    f('f4', 'p4', 'Second touch — share audit', 'linkedin', at(3, 11)),
+    f('f5', 'p9', 'Walk through proposal', 'meeting', at(6, 14)),
+    f('f6', 'p6', 'Ask for testimonial', 'email', at(-5, 10), true),
+  ]
+
+  const time: TimeRow[] = []
+  let ti = 0
+  for (let d = 6; d >= 0; d--) {
+    const sessions = d % 3 === 0 ? 1 : 2
+    for (let s = 0; s < sessions; s++) {
+      const start = new Date(at(-d, 9 + s * 4))
+      const mins = 60 + ((d * 37 + s * 23) % 150)
+      time.push({ id: `te${ti++}`, description: s ? 'Client call + notes' : 'Chart components', taskId: s ? null : 't3', projectId: 'pr1', startedAt: start.toISOString(), endedAt: new Date(start.getTime() + mins * 60_000).toISOString(), billable: d % 4 !== 1, createdAt: start.toISOString() })
+    }
+  }
+
+  const docs: DocRow[] = [
+    { id: 'd1', title: 'Rate card 2026', kind: 'template', content: '# Rate card\n\n| Service | Rate |\n|---|---|\n| Product design | $95/h |\n| Frontend development | $110/h |\n| Discovery sprint (2 weeks) | $4,000 fixed |\n\nRetainers get 10% off. Payment terms: 40/40/20 for fixed-scope projects.', tags: ['pricing'], prospectId: null, projectId: null, createdAt: iso(-30 * DAY), updatedAt: iso(-10 * DAY) },
+    { id: 'd2', title: 'Acme — call notes', kind: 'meeting', content: '## Call with Maya (Acme)\n\n- Board meeting in Q1; redesign must ship before.\n- **Promised:** revised SOW with phased timeline by Friday.\n- Legal reviewing MSA; concern about IP clause.\n- Next: confirm redlines.', tags: ['acme'], prospectId: 'p1', projectId: null, createdAt: iso(-2 * DAY), updatedAt: iso(-2 * DAY) },
+    { id: 'd3', title: 'Case study: Lattice analytics', kind: 'case_study', content: 'Rebuilt Lattice Labs analytics dashboard: 40% faster load, 3× more weekly active users of reports. Stack: React, TanStack Query, Recharts.', tags: ['saas', 'dashboard'], prospectId: 'p6', projectId: 'pr1', createdAt: iso(-15 * DAY), updatedAt: iso(-15 * DAY) },
+    { id: 'd4', title: 'Follow-up email template', kind: 'template', content: 'Hi {{name}},\n\nJust checking in on the proposal I sent over. Happy to walk through any questions on a quick call this week.\n\nBest,\nAlex', tags: ['email'], prospectId: null, projectId: null, createdAt: iso(-40 * DAY), updatedAt: iso(-40 * DAY) },
+  ]
+
+  const conversations: Conversation[] = [{ id: 'c1', title: 'Plan my day', createdAt: iso(-DAY), updatedAt: iso(-DAY) }]
+  const messages: ChatMessage[] = [
+    { id: 'm1', conversationId: 'c1', role: 'user', content: 'Plan my day', events: [], createdAt: iso(-DAY) },
+    {
+      id: 'm2', conversationId: 'c1', role: 'assistant', createdAt: iso(-DAY + 5000),
+      content: 'Here’s a focused plan:\n\n1. **Send the revised SOW to Acme** — you promised it by Friday [1].\n2. **Invoice Lattice** for milestone 2 (overdue).\n3. Block 3h for chart components.',
+      events: [
+        { type: 'start', provider: 'mock', model: 'mock-1' },
+        { type: 'tool_call', id: 'tc1', name: 'get_dashboard', input: {} },
+        { type: 'tool_result', id: 'tc1', name: 'get_dashboard', ok: true, summary: '3 tasks due today, 1 overdue' },
+        { type: 'sources', items: [{ ref: 1, title: 'Acme — call notes', sourceType: 'doc', entityId: 'd2', snippet: 'Promised: revised SOW with phased timeline by Friday.', score: 0.91 }] },
+        { type: 'done' },
+      ],
+    },
+  ]
+
+  return { user, tasks, prospects, activities, followUps, projects, time, docs, conversations, messages, lastSyncedAt: iso(-3600_000) }
+}

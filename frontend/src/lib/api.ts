@@ -1,0 +1,312 @@
+import { isAbortError } from '@/lib/utils'
+import { getToken } from '@/stores/auth'
+import type {
+  Activity,
+  ActivityInput,
+  AiStatus,
+  AuthResponse,
+  BreakdownResult,
+  Briefing,
+  ChatRequest,
+  Conversation,
+  ConversationDetail,
+  CorpusSourceType,
+  DashboardData,
+  EmailDraft,
+  EmailPurpose,
+  FollowUp,
+  FollowUpInput,
+  FollowUpPatch,
+  FollowUpStatusFilter,
+  HealthResponse,
+  ID,
+  KnowledgeDoc,
+  KnowledgeDocSummary,
+  KnowledgeFilters,
+  KnowledgeInput,
+  KnowledgeKind,
+  OkResponse,
+  Project,
+  ProjectDetail,
+  ProjectInput,
+  ProjectStatus,
+  Prospect,
+  ProspectDetail,
+  ProspectFilters,
+  ProspectInput,
+  ProspectInsights,
+  ProspectStage,
+  RagSearchResponse,
+  RagStats,
+  SearchResults,
+  StartTimerInput,
+  Task,
+  TaskDetail,
+  TaskFilters,
+  TaskInput,
+  TaskStatus,
+  TimeEntry,
+  TimeEntryFilters,
+  TimeEntryInput,
+  User,
+} from '@/types'
+
+export const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`
+export const IS_MOCK = import.meta.env.VITE_MOCK === 'true'
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code?: string
+  readonly details: string[]
+
+  constructor(status: number, message: string, code?: string, details: string[] = []) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.details = details
+  }
+
+  get isAiDisabled() {
+    return this.status === 503 && this.code === 'AI_DISABLED'
+  }
+}
+
+export function errorMessage(err: unknown, fallback = 'Something went wrong') {
+  if (err instanceof ApiError) return err.message || fallback
+  if (err instanceof Error) return err.message || fallback
+  return fallback
+}
+
+interface ApiHandlers {
+  onUnauthorized?: () => void
+  onAiDisabled?: () => void
+}
+
+let handlers: ApiHandlers = {}
+
+/** Wire global side effects (logout on 401, hide AI on 503 AI_DISABLED). Called once by the app shell. */
+export function configureApi(next: ApiHandlers) {
+  handlers = { ...handlers, ...next }
+}
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>
+
+let mockFetchPromise: Promise<FetchLike> | null = null
+
+/** Real fetch, or the dev-only in-browser mock server (dynamic import → never in prod bundles). */
+async function getFetch(): Promise<FetchLike> {
+  if (IS_MOCK) {
+    mockFetchPromise ??= import('@/mocks/server').then((m) => m.mockFetch)
+    return mockFetchPromise
+  }
+  return (input, init) => fetch(input, init)
+}
+
+type QueryValue = string | number | boolean | null | undefined
+
+export function buildQuery(params?: Record<string, QueryValue>) {
+  if (!params) return ''
+  const sp = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue
+    sp.set(k, String(v))
+  }
+  const s = sp.toString()
+  return s ? `?${s}` : ''
+}
+
+interface RequestOptions {
+  body?: unknown
+  query?: Record<string, QueryValue>
+  auth?: boolean
+  signal?: AbortSignal
+  headers?: Record<string, string>
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  let message = res.statusText || `Request failed (${res.status})`
+  let code: string | undefined
+  let details: string[] = []
+  try {
+    const text = await res.text()
+    if (text) {
+      const data = JSON.parse(text) as { message?: string | string[]; error?: string }
+      if (Array.isArray(data.message)) {
+        details = data.message
+        message = data.message.join(', ')
+      } else if (typeof data.message === 'string') {
+        message = data.message
+      }
+      code = data.error
+    }
+  } catch {
+    /* non-JSON error body */
+  }
+  return new ApiError(res.status, message, code, details)
+}
+
+/** Low-level fetch with auth header + error normalisation. Returns the raw Response when ok. */
+export async function rawRequest(method: string, path: string, opts: RequestOptions = {}): Promise<Response> {
+  const { body, query, auth = true, signal } = opts
+  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers }
+  const token = getToken()
+  if (auth && token) headers.Authorization = `Bearer ${token}`
+  let payload: BodyInit | undefined
+  if (body instanceof FormData) payload = body
+  else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+
+  const doFetch = await getFetch()
+  let res: Response
+  try {
+    res = await doFetch(`${API_BASE}${path}${buildQuery(query)}`, { method, headers, body: payload, signal })
+  } catch (err) {
+    if (isAbortError(err)) throw err
+    throw new ApiError(0, 'Can’t reach the server. Check your connection or that the backend is running.')
+  }
+
+  if (!res.ok) {
+    const error = await toApiError(res)
+    if (res.status === 401 && auth) handlers.onUnauthorized?.()
+    if (error.isAiDisabled) handlers.onAiDisabled?.()
+    throw error
+  }
+  return res
+}
+
+export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const res = await rawRequest(method, path, opts)
+  if (res.status === 204) return null as T
+  const text = await res.text()
+  // NestJS sends an empty body for `null` (e.g. GET /time-entries/running with no timer).
+  if (!text) return null as T
+  return JSON.parse(text) as T
+}
+
+const get = <T>(path: string, opts?: RequestOptions) => request<T>('GET', path, opts)
+const post = <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('POST', path, { ...opts, body })
+const patch = <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('PATCH', path, { ...opts, body })
+const del = <T = OkResponse>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, opts)
+
+const enc = encodeURIComponent
+
+export interface ReorderTaskItem {
+  id: ID
+  status: TaskStatus
+  position: number
+}
+
+export interface ReorderProspectItem {
+  id: ID
+  stage: ProspectStage
+  position: number
+}
+
+export interface RagSearchInput {
+  query: string
+  k?: number
+  sourceTypes?: CorpusSourceType[]
+}
+
+export const api = {
+  health: () => get<HealthResponse>('/health', { auth: false }),
+
+  auth: {
+    login: (body: { email: string; password: string }) => post<AuthResponse>('/auth/login', body, { auth: false }),
+    register: (body: { name: string; email: string; password: string }) =>
+      post<AuthResponse>('/auth/register', body, { auth: false }),
+    demo: () => post<AuthResponse>('/auth/demo', undefined, { auth: false }),
+    me: () => get<User>('/auth/me'),
+    updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone'>>) =>
+      patch<User>('/auth/me', body),
+  },
+
+  tasks: {
+    list: (filters: TaskFilters = {}) => get<Task[]>('/tasks', { query: { ...filters } }),
+    get: (id: ID) => get<TaskDetail>(`/tasks/${enc(id)}`),
+    create: (body: TaskInput) => post<Task>('/tasks', body),
+    update: (id: ID, body: Partial<TaskInput>) => patch<Task>(`/tasks/${enc(id)}`, body),
+    remove: (id: ID) => del(`/tasks/${enc(id)}`),
+    reorder: (items: ReorderTaskItem[]) => post<OkResponse>('/tasks/reorder', { items }),
+  },
+
+  prospects: {
+    list: (filters: ProspectFilters = {}) => get<Prospect[]>('/prospects', { query: { ...filters } }),
+    get: (id: ID) => get<ProspectDetail>(`/prospects/${enc(id)}`),
+    create: (body: ProspectInput) => post<Prospect>('/prospects', body),
+    update: (id: ID, body: Partial<ProspectInput>) => patch<Prospect>(`/prospects/${enc(id)}`, body),
+    remove: (id: ID) => del(`/prospects/${enc(id)}`),
+    reorder: (items: ReorderProspectItem[]) => post<OkResponse>('/prospects/reorder', { items }),
+    activities: (id: ID) => get<Activity[]>(`/prospects/${enc(id)}/activities`),
+    addActivity: (id: ID, body: ActivityInput) => post<Activity>(`/prospects/${enc(id)}/activities`, body),
+  },
+
+  followUps: {
+    list: (params: { status?: FollowUpStatusFilter; prospectId?: ID } = {}) =>
+      get<FollowUp[]>('/follow-ups', { query: params }),
+    create: (body: FollowUpInput) => post<FollowUp>('/follow-ups', body),
+    update: (id: ID, body: FollowUpPatch) => patch<FollowUp>(`/follow-ups/${enc(id)}`, body),
+    remove: (id: ID) => del(`/follow-ups/${enc(id)}`),
+  },
+
+  projects: {
+    list: (params: { status?: ProjectStatus } = {}) => get<Project[]>('/projects', { query: params }),
+    get: (id: ID) => get<ProjectDetail>(`/projects/${enc(id)}`),
+    create: (body: ProjectInput) => post<Project>('/projects', body),
+    update: (id: ID, body: Partial<ProjectInput>) => patch<Project>(`/projects/${enc(id)}`, body),
+    remove: (id: ID) => del(`/projects/${enc(id)}`),
+  },
+
+  time: {
+    list: (filters: TimeEntryFilters = {}) => get<TimeEntry[]>('/time-entries', { query: { ...filters } }),
+    create: (body: TimeEntryInput) => post<TimeEntry>('/time-entries', body),
+    update: (id: ID, body: Partial<TimeEntryInput>) => patch<TimeEntry>(`/time-entries/${enc(id)}`, body),
+    remove: (id: ID) => del(`/time-entries/${enc(id)}`),
+    running: () => get<TimeEntry | null>('/time-entries/running'),
+    start: (body: StartTimerInput = {}) => post<TimeEntry>('/time-entries/start', body),
+    stop: () => post<TimeEntry | null>('/time-entries/stop'),
+  },
+
+  dashboard: () => get<DashboardData>('/dashboard'),
+
+  search: (q: string, signal?: AbortSignal) => get<SearchResults>('/search', { query: { q }, signal }),
+
+  knowledge: {
+    list: (filters: KnowledgeFilters = {}) => get<KnowledgeDocSummary[]>('/knowledge', { query: { ...filters } }),
+    get: (id: ID) => get<KnowledgeDoc>(`/knowledge/${enc(id)}`),
+    create: (body: KnowledgeInput) => post<KnowledgeDoc>('/knowledge', body),
+    update: (id: ID, body: Partial<KnowledgeInput>) => patch<KnowledgeDoc>(`/knowledge/${enc(id)}`, body),
+    remove: (id: ID) => del(`/knowledge/${enc(id)}`),
+    upload: (file: File, opts: { kind?: KnowledgeKind; prospectId?: ID; projectId?: ID } = {}) => {
+      const form = new FormData()
+      form.append('file', file)
+      if (opts.kind) form.append('kind', opts.kind)
+      if (opts.prospectId) form.append('prospectId', opts.prospectId)
+      if (opts.projectId) form.append('projectId', opts.projectId)
+      return post<KnowledgeDoc>('/knowledge/upload', form)
+    },
+  },
+
+  ai: {
+    status: () => get<AiStatus>('/ai/status'),
+    conversations: () => get<Conversation[]>('/ai/conversations'),
+    conversation: (id: ID) => get<ConversationDetail>(`/ai/conversations/${enc(id)}`),
+    deleteConversation: (id: ID) => del(`/ai/conversations/${enc(id)}`),
+    insights: (prospectId: ID) => post<ProspectInsights>(`/ai/insights/prospect/${enc(prospectId)}`),
+    briefing: () => post<Briefing>('/ai/briefing'),
+    breakdown: (taskId: ID, create = true) => post<BreakdownResult>(`/ai/tasks/${enc(taskId)}/breakdown`, { create }),
+    draftEmail: (body: { prospectId: ID; purpose: EmailPurpose; notes?: string }) =>
+      post<EmailDraft>('/ai/draft-email', body),
+    ragStats: () => get<RagStats>('/ai/rag/stats'),
+    ragSearch: (body: RagSearchInput) => post<RagSearchResponse>('/ai/rag/search', body),
+    ragReindex: () => post<unknown>('/ai/rag/reindex'),
+    /** Opens the agent SSE stream. Resolves once headers arrive; read `res.body` incrementally. */
+    chat: (body: ChatRequest, signal?: AbortSignal) =>
+      rawRequest('POST', '/ai/chat', { body, signal, headers: { Accept: 'text/event-stream' } }),
+  },
+}
+
+export type Api = typeof api

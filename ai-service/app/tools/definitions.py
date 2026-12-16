@@ -1,0 +1,773 @@
+"""Every agent tool: JSON schema, handler (backend route) and human summaries.
+
+Tool names, enums and routes follow docs/API_CONTRACT.md exactly.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from ..errors import BackendError
+from ..timeutil import DATE_RE, local_date_of, parse_date, parse_hhmm, resolve_moment, to_utc_iso
+from . import compact as C
+from .base import Tool, ToolContext, ToolOutcome
+
+# --- Contract enums ----------------------------------------------------------
+TASK_STATUS = ["todo", "in_progress", "review", "done"]
+TASK_PRIORITY = ["low", "medium", "high", "urgent"]
+PROSPECT_STAGE = ["lead", "contacted", "qualified", "proposal", "negotiation", "won", "lost"]
+PROSPECT_SOURCE = ["referral", "upwork", "fiverr", "linkedin", "cold_outreach", "website", "other"]
+ACTIVITY_TYPE = ["note", "call", "email", "meeting", "proposal", "stage_change"]
+LOGGABLE_ACTIVITY = [t for t in ACTIVITY_TYPE if t != "stage_change"]
+FOLLOW_UP_CHANNEL = ["email", "call", "linkedin", "meeting", "other"]
+PROJECT_STATUS = ["planning", "active", "on_hold", "completed", "cancelled"]
+FOLLOW_UP_FILTER = ["pending", "done", "overdue", "today", "all"]
+DUE_FILTER = ["today", "overdue", "week", "none"]
+EMAIL_PURPOSE = ["follow_up", "proposal", "intro", "thank_you", "custom"]
+
+PRIORITY_WEIGHT = {"urgent": 40, "high": 25, "medium": 10, "low": 0}
+
+
+# --- Schema helpers ----------------------------------------------------------
+
+def _obj(props: dict[str, Any], required: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required or [], "additionalProperties": False, **extra}
+
+
+def _str(desc: str, *, nullable: bool = False, **kw: Any) -> dict[str, Any]:
+    return {"type": ["string", "null"] if nullable else "string", "description": desc, **kw}
+
+
+def _id(what: str) -> dict[str, Any]:
+    return {"type": "string", "minLength": 1, "description": f"UUID of the {what}. Never invent one: get it from a list/search/get tool."}
+
+
+def _enum(values: list[str], desc: str, *, nullable: bool = False) -> dict[str, Any]:
+    schema: dict[str, Any] = {"type": ["string", "null"] if nullable else "string", "enum": values + ([None] if nullable else []), "description": desc}
+    return schema
+
+
+def _date(desc: str, *, nullable: bool = False) -> dict[str, Any]:
+    return {"type": ["string", "null"] if nullable else "string", "pattern": DATE_RE, "description": f"{desc} Format YYYY-MM-DD in the user's timezone."}
+
+
+def _int(desc: str, *, nullable: bool = False, **kw: Any) -> dict[str, Any]:
+    return {"type": ["integer", "null"] if nullable else "integer", "description": desc, **kw}
+
+
+def _num(desc: str, *, nullable: bool = False, **kw: Any) -> dict[str, Any]:
+    return {"type": ["number", "null"] if nullable else "number", "description": desc, **kw}
+
+
+_TAGS = {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 20, "description": "Short lowercase labels."}
+
+
+def _fields(args: dict[str, Any], *keys: str) -> dict[str, Any]:
+    return {k: args[k] for k in keys if k in args}
+
+
+def _q(title: Any) -> str:
+    return f"“{title}”"
+
+
+def _plural(n: int, word: str, plural: str | None = None) -> str:
+    return f"{n} {word if n == 1 else (plural or word + 's')}"
+
+
+def _money(ctx: ToolContext, value: Any) -> str:
+    try:
+        return f"{float(value):,.0f} {ctx.user.currency}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+# =============================================================================
+# Read tools
+# =============================================================================
+
+async def get_dashboard(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    d = await ctx.backend.get("/dashboard")
+    t = d.get("tasks") or {}
+    p = d.get("prospects") or {}
+    f = d.get("followUps") or {}
+    summary = (
+        f"{t.get('open', 0)} open tasks ({t.get('overdue', 0)} overdue, {t.get('dueToday', 0)} due today), "
+        f"{p.get('active', 0)} active deals worth {_money(ctx, p.get('pipelineValue', 0))}, "
+        f"{f.get('dueToday', 0) + f.get('overdue', 0)} follow-ups due"
+    )
+    return ToolOutcome(True, summary, data={"tasks": t, "followUps": {k: f.get(k) for k in ("dueToday", "overdue")}}, model=C.dashboard(d))
+
+
+async def list_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    params = _fields(args, "status", "priority", "projectId", "prospectId", "parentId", "q", "due", "includeDone")
+    tasks = await ctx.backend.get("/tasks", **params)
+    tasks = tasks or []
+    summary = f"Found {_plural(len(tasks), 'task')}" if tasks else "No tasks matched"
+    return ToolOutcome(True, summary, data=C.ui_list(tasks, "title"), model=C.capped(tasks, C.task))
+
+
+async def get_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    t = await ctx.backend.get(f"/tasks/{args['taskId']}")
+    model = C.task(t)
+    subs = t.get("subtasks") or []
+    if subs:
+        model["subtaskList"] = [C.task(s) for s in subs[:25]]
+    return ToolOutcome(True, f"Opened task {_q(t.get('title'))}", data=C.ui_task(t), model=model)
+
+
+async def list_prospects(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    prospects = await ctx.backend.get("/prospects", **_fields(args, "stage", "source", "q")) or []
+    if prospects:
+        total = sum(float(p.get("value") or 0) for p in prospects if p.get("stage") not in ("won", "lost"))
+        summary = f"Found {_plural(len(prospects), 'prospect')}" + (f" ({_money(ctx, total)} open pipeline)" if total else "")
+    else:
+        summary = "No prospects matched"
+    return ToolOutcome(True, summary, data=C.ui_list(prospects, "name"), model=C.capped(prospects, C.prospect))
+
+
+async def get_prospect(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    p = await ctx.backend.get(f"/prospects/{args['prospectId']}")
+    who = p.get("name") + (f" ({p['company']})" if p.get("company") else "")
+    return ToolOutcome(True, f"Opened prospect {_q(who)} in {p.get('stage')}", data=C.ui_prospect(p), model=C.prospect_detail(p))
+
+
+async def list_follow_ups(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    items = await ctx.backend.get("/follow-ups", **_fields(args, "status", "prospectId")) or []
+    status = args.get("status", "pending")
+    summary = f"Found {_plural(len(items), f'{status} follow-up' if status != 'all' else 'follow-up')}" if items else f"No {status} follow-ups"
+    return ToolOutcome(True, summary, data=C.ui_list(items, "title"), model=C.capped(items, C.follow_up))
+
+
+async def list_projects(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    items = await ctx.backend.get("/projects", **_fields(args, "status")) or []
+    summary = f"Found {_plural(len(items), 'project')}" if items else "No projects matched"
+    return ToolOutcome(True, summary, data=C.ui_list(items, "name"), model=C.capped(items, C.project))
+
+
+async def list_time_entries(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    params = _fields(args, "from", "to", "projectId", "taskId")
+    if not params.get("from") and not params.get("to"):
+        params["from"] = (ctx.now.date() - timedelta(days=6)).isoformat()
+        params["to"] = ctx.now.date().isoformat()
+    entries = await ctx.backend.get("/time-entries", **params) or []
+    total = sum(int(e.get("minutes") or 0) for e in entries)
+    billable = sum(int(e.get("minutes") or 0) for e in entries if e.get("billable"))
+    hours = f"{total / 60:.1f}h"
+    summary = f"Found {_plural(len(entries), 'time entry', 'time entries')} totalling {hours}" if entries else "No time logged in that range"
+    model = C.capped(entries, C.time_entry)
+    model.update({"totalMinutes": total, "billableMinutes": billable, "range": {"from": params.get("from"), "to": params.get("to")}})
+    return ToolOutcome(True, summary, data={"count": len(entries), "totalMinutes": total}, model=model)
+
+
+async def search(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    res = await ctx.backend.get("/search", q=args["q"]) or {}
+    tasks, prospects, projects = res.get("tasks") or [], res.get("prospects") or [], res.get("projects") or []
+    n = len(tasks) + len(prospects) + len(projects)
+    parts = [x for x in (
+        _plural(len(tasks), "task") if tasks else "",
+        _plural(len(prospects), "prospect") if prospects else "",
+        _plural(len(projects), "project") if projects else "",
+    ) if x]
+    summary = f"Search {_q(args['q'])}: " + (", ".join(parts) if n else "no matches")
+    model = {
+        "tasks": [C.task(t) for t in tasks],
+        "prospects": [C.prospect(p) for p in prospects],
+        "projects": [C.project(p) for p in projects],
+    }
+    data = {"tasks": C.ui_list(tasks, "title")["items"], "prospects": C.ui_list(prospects, "name")["items"], "projects": C.ui_list(projects, "name")["items"]}
+    return ToolOutcome(True, summary, data=data, model=model)
+
+
+# =============================================================================
+# Write tools
+# =============================================================================
+
+_TASK_FIELDS = ("title", "description", "status", "priority", "dueDate", "estimateMinutes", "projectId", "prospectId", "parentId", "tags")
+
+
+def _task_summary(verb: str, t: dict[str, Any]) -> str:
+    s = f"{verb} task {_q(t.get('title'))}"
+    if t.get("dueDate"):
+        s += f" due {t['dueDate']}"
+    return s
+
+
+async def create_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    t = await ctx.backend.post("/tasks", _fields(args, *_TASK_FIELDS))
+    return ToolOutcome(True, _task_summary("Created", t), data=C.ui_task(t), model=C.task(t))
+
+
+async def update_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body = _fields(args, *[f for f in _TASK_FIELDS if f != "parentId"])
+    if not body:
+        return ToolOutcome(False, "Nothing to update: pass at least one field to change.")
+    t = await ctx.backend.patch(f"/tasks/{args['taskId']}", body)
+    changed = ", ".join(f"{k} → {v if v is not None else 'none'}" for k, v in body.items() if k not in ("description", "title"))
+    s = f"Updated task {_q(t.get('title'))}" + (f" ({changed})" if changed else "")
+    return ToolOutcome(True, s, data=C.ui_task(t), model=C.task(t))
+
+
+async def complete_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    t = await ctx.backend.patch(f"/tasks/{args['taskId']}", {"status": "done"})
+    return ToolOutcome(True, f"Completed task {_q(t.get('title'))}", data=C.ui_task(t), model=C.task(t))
+
+
+async def create_subtasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    parent = await ctx.backend.get(f"/tasks/{args['parentId']}")
+    inherited = {k: parent[k] for k in ("projectId", "prospectId") if parent.get(k)}
+    created: list[dict[str, Any]] = []
+    for sub in args["subtasks"]:  # sequential keeps the backend's position order
+        body = {**inherited, **_fields(sub, "title", "estimateMinutes", "priority", "dueDate"), "parentId": parent["id"]}
+        created.append(await ctx.backend.post("/tasks", body))
+    total = sum(int(t.get("estimateMinutes") or 0) for t in created)
+    s = f"Added {_plural(len(created), 'subtask')} to {_q(parent.get('title'))}" + (f" (~{total / 60:.1f}h)" if total else "")
+    return ToolOutcome(True, s, data={"parentId": parent["id"], "items": [C.ui_task(t) for t in created]}, model={"parent": parent.get("title"), "created": [C.task(t) for t in created]})
+
+
+_PROSPECT_FIELDS = ("name", "company", "email", "phone", "website", "source", "stage", "value", "probability", "tags", "notes")
+
+
+async def create_prospect(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    p = await ctx.backend.post("/prospects", _fields(args, *_PROSPECT_FIELDS))
+    s = f"Added prospect {_q(p.get('name'))}" + (f" ({p['company']})" if p.get("company") else "") + f" as {p.get('stage', 'lead')}"
+    if p.get("value"):
+        s += f", {_money(ctx, p['value'])}"
+    return ToolOutcome(True, s, data=C.ui_prospect(p), model=C.prospect(p))
+
+
+async def update_prospect(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body = _fields(args, *[f for f in _PROSPECT_FIELDS if f != "stage"])
+    if not body:
+        return ToolOutcome(False, "Nothing to update: pass at least one field to change.")
+    p = await ctx.backend.patch(f"/prospects/{args['prospectId']}", body)
+    return ToolOutcome(True, f"Updated prospect {_q(p.get('name'))} ({', '.join(body)})", data=C.ui_prospect(p), model=C.prospect(p))
+
+
+async def move_prospect_stage(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body: dict[str, Any] = {"stage": args["stage"]}
+    if args.get("lostReason"):
+        body["lostReason"] = args["lostReason"]
+    p = await ctx.backend.patch(f"/prospects/{args['prospectId']}", body)
+    return ToolOutcome(True, f"Moved {_q(p.get('name'))} to {p.get('stage', args['stage'])}", data=C.ui_prospect(p), model=C.prospect(p))
+
+
+async def log_activity(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body: dict[str, Any] = {"type": args["type"], "content": args["content"]}
+    if args.get("occurredAt"):
+        body["occurredAt"] = to_utc_iso(resolve_moment(args["occurredAt"], ctx.tz, default_time=ctx.now.timetz().replace(tzinfo=None)))
+    a = await ctx.backend.post(f"/prospects/{args['prospectId']}/activities", body)
+    return ToolOutcome(True, f"Logged {args['type']} on the prospect timeline", data=_without_none({"id": a.get("id"), "prospectId": args["prospectId"], "type": a.get("type")}), model=C.activity(a))
+
+
+def _without_none(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if v is not None}
+
+
+async def schedule_follow_up(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        due = resolve_moment(args["dueAt"], ctx.tz)
+    except ValueError as exc:
+        return ToolOutcome(False, str(exc))
+    body: dict[str, Any] = {"prospectId": args["prospectId"], "title": args["title"], "dueAt": to_utc_iso(due)}
+    if args.get("channel"):
+        body["channel"] = args["channel"]
+    f = await ctx.backend.post("/follow-ups", body)
+    local = due.astimezone(ctx.tz)
+    who = f" with {f['prospectName']}" if f.get("prospectName") else ""
+    return ToolOutcome(True, f"Scheduled follow-up {_q(f.get('title'))}{who} for {local:%Y-%m-%d %H:%M}", data=C.ui_follow_up(f), model=C.follow_up(f))
+
+
+async def complete_follow_up(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    f = await ctx.backend.patch(f"/follow-ups/{args['followUpId']}", {"done": True})
+    return ToolOutcome(True, f"Marked follow-up {_q(f.get('title'))} as done", data=C.ui_follow_up(f), model=C.follow_up(f))
+
+
+_PROJECT_FIELDS = ("name", "description", "status", "prospectId", "budget", "hourlyRate", "color", "startDate", "dueDate")
+
+
+async def create_project(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    p = await ctx.backend.post("/projects", _fields(args, *_PROJECT_FIELDS))
+    s = f"Created project {_q(p.get('name'))}" + (f" due {p['dueDate']}" if p.get("dueDate") else "")
+    return ToolOutcome(True, s, data=C.ui_project(p), model=C.project(p))
+
+
+async def update_project(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body = _fields(args, *_PROJECT_FIELDS)
+    if not body:
+        return ToolOutcome(False, "Nothing to update: pass at least one field to change.")
+    p = await ctx.backend.patch(f"/projects/{args['projectId']}", body)
+    return ToolOutcome(True, f"Updated project {_q(p.get('name'))} ({', '.join(body)})", data=C.ui_project(p), model=C.project(p))
+
+
+async def start_timer(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    e = await ctx.backend.post("/time-entries/start", _fields(args, "description", "taskId", "projectId", "billable"))
+    label = e.get("taskTitle") or e.get("description") or e.get("projectName") or "untitled work"
+    return ToolOutcome(True, f"Started a timer for {_q(label)}", data=C.ui_time_entry(e), model=C.time_entry(e))
+
+
+async def stop_timer(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    e = await ctx.backend.post("/time-entries/stop")
+    if not e:
+        return ToolOutcome(True, "No timer was running", data=None, model={"stopped": None})
+    label = e.get("taskTitle") or e.get("description") or "untitled work"
+    return ToolOutcome(True, f"Stopped the timer on {_q(label)} after {e.get('minutes', 0)} min", data=C.ui_time_entry(e), model=C.time_entry(e))
+
+
+async def log_time(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    minutes = int(args["minutes"])
+    try:
+        day = parse_date(args["date"]) if args.get("date") else ctx.now.date()
+        start_t = parse_hhmm(args["startTime"]) if args.get("startTime") else None
+    except ValueError as exc:
+        return ToolOutcome(False, str(exc))
+    if start_t is not None:
+        started = datetime.combine(day, start_t, tzinfo=ctx.tz)
+        ended = started + timedelta(minutes=minutes)
+    elif day == ctx.now.date():
+        ended = ctx.now.replace(second=0, microsecond=0)
+        started = ended - timedelta(minutes=minutes)
+    else:
+        started = datetime.combine(day, time(9, 0), tzinfo=ctx.tz)
+        ended = started + timedelta(minutes=minutes)
+    body = {**_fields(args, "description", "taskId", "projectId", "billable"), "startedAt": to_utc_iso(started), "endedAt": to_utc_iso(ended)}
+    e = await ctx.backend.post("/time-entries", body)
+    label = e.get("taskTitle") or e.get("projectName") or e.get("description")
+    s = f"Logged {minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"Logged {minutes} min"
+    s += f" on {day.isoformat()}" + (f" for {_q(label)}" if label else "")
+    return ToolOutcome(True, s, data=C.ui_time_entry(e), model=C.time_entry(e))
+
+
+# =============================================================================
+# Confirmation-gated tools (the agent emits `confirm` instead of running them)
+# =============================================================================
+
+async def _task_title(ctx: ToolContext, task_id: str) -> tuple[str, int]:
+    t = await ctx.backend.get(f"/tasks/{task_id}")
+    return str(t.get("title") or "this task"), int(t.get("subtaskCount") or len(t.get("subtasks") or []))
+
+
+async def confirm_delete_task(ctx: ToolContext, args: dict[str, Any]) -> str:
+    title, subs = await _task_title(ctx, args["taskId"])
+    return f"Delete task {_q(title)}" + (f" and its {_plural(subs, 'subtask')}" if subs else "") + "?"
+
+
+async def delete_task(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        title, _ = await _task_title(ctx, args["taskId"])
+    except BackendError as exc:
+        if exc.status == 404:
+            return ToolOutcome(False, "That task no longer exists.")
+        title = "the task"
+    await ctx.backend.delete(f"/tasks/{args['taskId']}")
+    return ToolOutcome(True, f"Deleted task {_q(title)}", data={"id": args["taskId"], "deleted": True})
+
+
+async def _prospect_name(ctx: ToolContext, prospect_id: str) -> str:
+    p = await ctx.backend.get(f"/prospects/{prospect_id}")
+    return str(p.get("name") or "this prospect") + (f" ({p['company']})" if p.get("company") else "")
+
+
+async def confirm_delete_prospect(ctx: ToolContext, args: dict[str, Any]) -> str:
+    return f"Delete prospect {_q(await _prospect_name(ctx, args['prospectId']))} with all their activities and follow-ups?"
+
+
+async def delete_prospect(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        name = await _prospect_name(ctx, args["prospectId"])
+    except BackendError as exc:
+        if exc.status == 404:
+            return ToolOutcome(False, "That prospect no longer exists.")
+        name = "the prospect"
+    await ctx.backend.delete(f"/prospects/{args['prospectId']}")
+    return ToolOutcome(True, f"Deleted prospect {_q(name)}", data={"id": args["prospectId"], "deleted": True})
+
+
+async def _project_name(ctx: ToolContext, project_id: str) -> tuple[str, int]:
+    p = await ctx.backend.get(f"/projects/{project_id}")
+    return str(p.get("name") or "this project"), int(p.get("taskCount") or len(p.get("tasks") or []))
+
+
+async def confirm_delete_project(ctx: ToolContext, args: dict[str, Any]) -> str:
+    name, n = await _project_name(ctx, args["projectId"])
+    return f"Delete project {_q(name)}" + (f" ({_plural(n, 'task')} attached)" if n else "") + "?"
+
+
+async def delete_project(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        name, _ = await _project_name(ctx, args["projectId"])
+    except BackendError as exc:
+        if exc.status == 404:
+            return ToolOutcome(False, "That project no longer exists.")
+        name = "the project"
+    await ctx.backend.delete(f"/projects/{args['projectId']}")
+    return ToolOutcome(True, f"Deleted project {_q(name)}", data={"id": args["projectId"], "deleted": True})
+
+
+def _describe_changes(changes: dict[str, Any]) -> str:
+    return ", ".join(f"{k} → {', '.join(v) if isinstance(v, list) else (v if v is not None else 'none')}" for k, v in changes.items())
+
+
+async def confirm_bulk_update(ctx: ToolContext, args: dict[str, Any]) -> str:
+    ids: list[str] = args["taskIds"]
+    titles = await asyncio.gather(*(_task_title(ctx, i) for i in ids[:3]), return_exceptions=True)
+    names = [_q(t[0]) for t in titles if isinstance(t, tuple)]
+    extra = len(ids) - len(names)
+    listing = ", ".join(names) + (f" +{extra} more" if extra and names else "")
+    head = f"Update {_plural(len(ids), 'task')}" + (f" ({listing})" if names else "")
+    return f"{head}: {_describe_changes(args['changes'])}?"
+
+
+async def bulk_update_tasks(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    changes = dict(args["changes"])
+    if not changes:
+        return ToolOutcome(False, "No changes given.")
+    sem = asyncio.Semaphore(5)
+
+    async def one(task_id: str) -> dict[str, Any]:
+        async with sem:
+            return await ctx.backend.patch(f"/tasks/{task_id}", changes)
+
+    results = await asyncio.gather(*(one(i) for i in args["taskIds"]), return_exceptions=True)
+    updated = [r for r in results if isinstance(r, dict)]
+    failed = [(i, r) for i, r in zip(args["taskIds"], results) if isinstance(r, BaseException)]
+    for _, err in failed:
+        if isinstance(err, BackendError) and err.status == 401:
+            raise err
+    s = f"Updated {_plural(len(updated), 'task')} ({_describe_changes(changes)})"
+    if failed:
+        s += f"; {len(failed)} failed"
+    model = {"updated": [C.task(t) for t in updated], "failed": [{"taskId": i, "error": getattr(e, "message", str(e))} for i, e in failed]}
+    return ToolOutcome(bool(updated) or not failed, s, data={"items": [C.ui_task(t) for t in updated], "failed": len(failed)}, model=model)
+
+
+# =============================================================================
+# Pure-LLM tools: gather facts, the model writes the result in its reply
+# =============================================================================
+
+async def draft_email(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    p = await ctx.backend.get(f"/prospects/{args['prospectId']}")
+    purpose = args.get("purpose", "follow_up")
+    facts = {
+        "purpose": purpose,
+        "notes": args.get("notes"),
+        "recipient": C.prospect(p),
+        "recentActivities": [C.activity(a) for a in (p.get("activities") or [])[:6]],
+        "pendingFollowUps": [C.follow_up(f) for f in (p.get("followUps") or []) if not f.get("done")][:3],
+        "sender": {"name": ctx.user.name, "hourlyRate": ctx.user.hourly_rate, "currency": ctx.user.currency},
+        "today": ctx.now.date().isoformat(),
+        "instructions": (
+            "Write the email in your reply: a **Subject:** line, then the body. Plain, warm, specific to the facts "
+            "above, under 160 words, one clear call to action, signed with the sender's name. Do not invent facts, "
+            "prices or meetings that are not in the data. Then offer to log it as an activity or schedule a follow-up."
+        ),
+    }
+    return ToolOutcome(True, f"Gathered context for a {purpose.replace('_', ' ')} email to {_q(p.get('name'))}", data=C.ui_prospect(p), model=facts)
+
+
+def _task_score(t: dict[str, Any], day: date) -> tuple[int, str]:
+    score = PRIORITY_WEIGHT.get(t.get("priority") or "medium", 10)
+    reasons: list[str] = []
+    due_s = t.get("dueDate")
+    if due_s:
+        try:
+            due = date.fromisoformat(due_s)
+        except ValueError:
+            due = None
+        if due is not None:
+            delta = (due - day).days
+            if delta < 0:
+                score += 50 + min(-delta * 2, 20)
+                reasons.append(f"overdue by {_plural(-delta, 'day')}")
+            elif delta == 0:
+                score += 40
+                reasons.append("due today")
+            elif delta <= 3:
+                score += 15
+                reasons.append(f"due in {_plural(delta, 'day')}")
+    if t.get("status") == "in_progress":
+        score += 15
+        reasons.append("already in progress")
+    elif t.get("status") == "review":
+        score += 10
+        reasons.append("waiting in review")
+    if t.get("priority") in ("urgent", "high"):
+        reasons.insert(0, f"{t['priority']} priority")
+    return score, ", ".join(reasons) or "keeps momentum"
+
+
+async def plan_day(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        day = parse_date(args["date"]) if args.get("date") else ctx.now.date()
+    except ValueError as exc:
+        return ToolOutcome(False, str(exc))
+    capacity = int(round(float(args.get("availableHours", 6)) * 60))
+    dash, tasks, follow_ups, prospects = await asyncio.gather(
+        ctx.backend.get("/dashboard"),
+        ctx.backend.get("/tasks", includeDone=False),
+        ctx.backend.get("/follow-ups", status="pending"),
+        ctx.backend.get("/prospects"),
+    )
+    open_tasks = [t for t in (tasks or []) if t.get("status") != "done"]
+    scored = sorted(((*_task_score(t, day), t) for t in open_tasks), key=lambda x: -x[0])
+    schedule: list[dict[str, Any]] = []
+    later: list[dict[str, Any]] = []
+    used = 0
+    for score, reason, t in scored:
+        minutes = int(t.get("estimateMinutes") or 30)
+        item = C.task(t)
+        item.update({"reason": reason, "plannedMinutes": minutes, "estimated": not t.get("estimateMinutes")})
+        if used + minutes <= capacity or not schedule:
+            schedule.append(item)
+            used += minutes
+        elif len(later) < 8:
+            later.append(item)
+    due_follow_ups = [C.follow_up(f) for f in follow_ups or [] if (d := local_date_of(f.get("dueAt"), ctx.tz)) is not None and d <= day]
+    stale: list[dict[str, Any]] = []
+    for p in prospects or []:
+        if p.get("stage") in ("won", "lost") or p.get("nextFollowUpAt"):
+            continue
+        last = local_date_of(p.get("lastContactedAt"), ctx.tz)
+        idle = (day - last).days if last else None
+        if idle is None or idle >= 7:
+            stale.append({**C.prospect(p), "daysSinceContact": idle})
+    stale.sort(key=lambda p: (-(float(p.get("value") or 0))))
+    payload = {
+        "date": day.isoformat(),
+        "weekday": day.strftime("%A"),
+        "availableMinutes": capacity,
+        "plannedMinutes": used,
+        "schedule": schedule[:12],
+        "ifTimeAllows": later,
+        "followUpsDue": due_follow_ups[:10],
+        "dealsGoingCold": stale[:5],
+        "stats": {"tasks": dash.get("tasks"), "followUps": {k: (dash.get("followUps") or {}).get(k) for k in ("dueToday", "overdue")}},
+        "instructions": (
+            "Turn this into a short day plan: a time-ordered list (morning/afternoon), follow-ups slotted in, "
+            "one line on why for the top items, and flag anything that will not fit. Offer to reschedule overflow."
+        ),
+    }
+    summary = f"Planned {_plural(len(schedule[:12]), 'task')} (~{used / 60:.1f}h of {capacity / 60:.0f}h) and {_plural(len(due_follow_ups), 'follow-up')} for {day.isoformat()}"
+    return ToolOutcome(True, summary, data={"date": day.isoformat(), "items": [C.ui_task(t) for t in schedule[:12]]}, model=payload)
+
+
+# =============================================================================
+# Registry definition
+# =============================================================================
+
+_TASK_PROPS: dict[str, Any] = {
+    "title": _str("Short, action-oriented title (starts with a verb).", minLength=1, maxLength=200),
+    "description": _str("Optional details or acceptance notes.", nullable=True),
+    "status": _enum(TASK_STATUS, "Workflow column."),
+    "priority": _enum(TASK_PRIORITY, "Priority. Use urgent sparingly."),
+    "dueDate": _date("Due date.", nullable=True),
+    "estimateMinutes": _int("Effort estimate in minutes.", nullable=True, minimum=1, maximum=10000),
+    "projectId": {**_id("project"), "type": ["string", "null"]},
+    "prospectId": {**_id("prospect"), "type": ["string", "null"]},
+    "tags": _TAGS,
+}
+
+_PROSPECT_PROPS: dict[str, Any] = {
+    "name": _str("Contact person's full name.", minLength=1, maxLength=200),
+    "company": _str("Company name.", nullable=True),
+    "email": _str("Email address.", nullable=True),
+    "phone": _str("Phone number.", nullable=True),
+    "website": _str("Website URL.", nullable=True),
+    "source": _enum(PROSPECT_SOURCE, "Where the lead came from."),
+    "value": _num("Estimated deal value in the user's currency.", minimum=0),
+    "probability": _int("Win probability 0-100. Omit to let the backend default it by stage.", minimum=0, maximum=100),
+    "tags": _TAGS,
+    "notes": _str("Free-form notes.", nullable=True),
+}
+
+_PROJECT_PROPS: dict[str, Any] = {
+    "name": _str("Project name.", minLength=1, maxLength=200),
+    "description": _str("Scope summary.", nullable=True),
+    "status": _enum(PROJECT_STATUS, "Project status."),
+    "prospectId": {**_id("client prospect"), "type": ["string", "null"]},
+    "budget": _num("Fixed budget in the user's currency.", nullable=True, minimum=0),
+    "hourlyRate": _num("Hourly rate for this project (overrides the user's default).", nullable=True, minimum=0),
+    "color": _str("Hex colour like #6366f1.", pattern=r"^#[0-9a-fA-F]{6}$"),
+    "startDate": _date("Start date.", nullable=True),
+    "dueDate": _date("Deadline.", nullable=True),
+}
+
+
+# =============================================================================
+# Knowledge base (RAG)
+# =============================================================================
+
+KNOWLEDGE_SOURCES = ["doc", "prospect", "activity", "task", "project"]
+
+
+async def search_knowledge(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    if ctx.rag is None:
+        return ToolOutcome(False, "The knowledge base is not available right now.")
+    from ..rag.agentic import knowledge_outcome  # local import: rag depends on tools.base
+
+    result = await ctx.rag.search(
+        args["query"],
+        k=args.get("k"),
+        source_types=args.get("sourceTypes"),
+        prospect_id=args.get("prospectId"),
+        project_id=args.get("projectId"),
+    )
+    return knowledge_outcome(ctx.rag, result)
+
+
+def _without(props: dict[str, Any], *keys: str) -> dict[str, Any]:
+    return {k: v for k, v in props.items() if k not in keys}
+
+
+def build_tools() -> list[Tool]:
+    return [
+        # ---- read
+        Tool("get_dashboard", "Snapshot of the whole business: task counts (open/overdue/due today), pipeline value, win rate, follow-ups due, time tracked and earnings this week, revenue trend, today's tasks and recent activity. Use for broad questions like 'how am I doing?'.",
+             _obj({}), get_dashboard, "read", "Looking at your dashboard…", "your dashboard"),
+        Tool("list_tasks", "List tasks with optional filters. Excludes subtasks unless parentId is given and excludes done tasks unless includeDone=true. Use `q` for text search in titles.",
+             _obj({
+                 "status": _enum(TASK_STATUS, "Only this status."),
+                 "priority": _enum(TASK_PRIORITY, "Only this priority."),
+                 "projectId": _id("project"),
+                 "prospectId": _id("prospect"),
+                 "parentId": _id("parent task (lists its subtasks)"),
+                 "q": _str("Text to search for in titles."),
+                 "due": _enum(DUE_FILTER, "Due-date window: today, overdue, this week, or no due date."),
+                 "includeDone": {"type": "boolean", "description": "Include completed tasks."},
+             }), list_tasks, "read", "Checking your tasks…", "tasks"),
+        Tool("get_task", "Full details of one task including its subtasks.",
+             _obj({"taskId": _id("task")}, ["taskId"]), get_task, "read", "Opening the task…", "the task"),
+        Tool("list_prospects", "List prospects (leads/clients) in the pipeline, optionally filtered by stage, source or a text query on name/company. Each has a computed lead score, value and next follow-up.",
+             _obj({
+                 "stage": _enum(PROSPECT_STAGE, "Only this pipeline stage."),
+                 "source": _enum(PROSPECT_SOURCE, "Only this lead source."),
+                 "q": _str("Text to search in name, company or email."),
+             }), list_prospects, "read", "Checking your pipeline…", "your pipeline"),
+        Tool("get_prospect", "Full prospect record: contact details, score, notes, activity timeline (newest first), follow-ups, linked tasks and projects. Use before writing anything about a specific prospect.",
+             _obj({"prospectId": _id("prospect")}, ["prospectId"]), get_prospect, "read", "Reading the prospect's history…", "the prospect"),
+        Tool("list_follow_ups", "List follow-up reminders, by default pending ones sorted by due time.",
+             _obj({
+                 "status": _enum(FOLLOW_UP_FILTER, "Which follow-ups (default pending)."),
+                 "prospectId": _id("prospect"),
+             }), list_follow_ups, "read", "Checking your follow-ups…", "follow-ups"),
+        Tool("list_projects", "List projects with budget, rate, deadline and progress.",
+             _obj({"status": _enum(PROJECT_STATUS, "Only this status.")}), list_projects, "read", "Checking your projects…", "projects"),
+        Tool("list_time_entries", "List tracked time entries (newest first) with totals. Defaults to the last 7 days when no range is given.",
+             _obj({
+                 "from": _date("Start of the range (inclusive)."),
+                 "to": _date("End of the range (inclusive)."),
+                 "projectId": _id("project"),
+                 "taskId": _id("task"),
+             }), list_time_entries, "read", "Reviewing your time log…", "your time log"),
+        Tool("search_knowledge", "Semantic + keyword search over the user's knowledge base: their documents (proposals, contracts/SOWs, rate cards, "
+             "case studies, email templates, meeting notes) and CRM history (prospect notes, activity logs, task and project descriptions). "
+             "Use it for history, commitments, what was discussed or agreed, prices quoted, terms, and anything inside documents. Returns "
+             "numbered passages: cite facts with their [n] markers. Search again with different wording or filters if the first results "
+             "don't answer the question. Dates like 'last week' in the query are understood.",
+             _obj({
+                 "query": _str("What to look for, in natural language (include names, topics and time hints).", minLength=2, maxLength=500),
+                 "sourceTypes": {"type": "array", "items": {"type": "string", "enum": KNOWLEDGE_SOURCES}, "minItems": 1, "maxItems": 5,
+                                 "description": "Restrict to these sources: doc, prospect, activity, task, project."},
+                 "prospectId": _id("prospect whose documents/activities to search"),
+                 "projectId": _id("project whose documents/tasks to search"),
+                 "k": _int("How many passages to return (default 6).", minimum=1, maximum=12),
+             }, ["query"]), search_knowledge, "read", "Searching your knowledge base…", "your knowledge base"),
+        Tool("search", "Search tasks, prospects and projects at once by text (max 5 of each). The fastest way to resolve a name the user mentions into an id.",
+             _obj({"q": _str("What to search for.", minLength=1)}, ["q"]), search, "read", "Searching your workspace…", "your workspace"),
+        # ---- write
+        Tool("create_task", "Create a task. Link it to a project or prospect when the user's context makes that clear.",
+             _obj({**_TASK_PROPS, "parentId": _id("parent task, to create a subtask")}, ["title"]), create_task, "write", "Creating the task…", "tasks"),
+        Tool("update_task", "Change fields of an existing task (only send fields that change). Use null to clear dueDate, estimateMinutes, description, projectId or prospectId.",
+             _obj({"taskId": _id("task"), **_TASK_PROPS}, ["taskId"]), update_task, "write", "Updating the task…", "tasks"),
+        Tool("complete_task", "Mark a task as done (records the completion time). Use update_task for other status changes.",
+             _obj({"taskId": _id("task")}, ["taskId"]), complete_task, "write", "Completing the task…", "tasks"),
+        Tool("create_subtasks", "Break a task into subtasks in one call (they inherit the parent's project and prospect). Give 2-12 concrete steps in order.",
+             _obj({
+                 "parentId": _id("parent task"),
+                 "subtasks": {"type": "array", "minItems": 1, "maxItems": 12, "items": _obj({
+                     "title": _str("Subtask title.", minLength=1, maxLength=200),
+                     "estimateMinutes": _int("Effort in minutes.", minimum=1, maximum=10000),
+                     "priority": _enum(TASK_PRIORITY, "Priority."),
+                     "dueDate": _date("Due date."),
+                 }, ["title"]), "description": "Subtasks in execution order."},
+             }, ["parentId", "subtasks"]), create_subtasks, "write", "Breaking the task down…", "subtasks"),
+        Tool("create_prospect", "Add a new prospect/lead to the pipeline.",
+             _obj({**_PROSPECT_PROPS, "stage": _enum(PROSPECT_STAGE, "Starting stage (default lead).")}, ["name"]), create_prospect, "write", "Adding the prospect…", "your pipeline"),
+        Tool("update_prospect", "Change contact details, value, probability, tags or notes of a prospect. To change the pipeline stage use move_prospect_stage instead.",
+             _obj({"prospectId": _id("prospect"), **_without(_PROSPECT_PROPS)}, ["prospectId"]), update_prospect, "write", "Updating the prospect…", "your pipeline"),
+        Tool("move_prospect_stage", "Move a prospect to another pipeline stage (logs a stage-change activity automatically). Include lostReason when moving to lost.",
+             _obj({
+                 "prospectId": _id("prospect"),
+                 "stage": _enum(PROSPECT_STAGE, "Target stage."),
+                 "lostReason": _str("Why the deal was lost (only for stage=lost)."),
+             }, ["prospectId", "stage"]), move_prospect_stage, "write", "Moving the deal…", "your pipeline"),
+        Tool("log_activity", "Record an interaction on a prospect's timeline (call, email, meeting, proposal sent, or a note). Calls/emails/meetings/proposals update last-contacted.",
+             _obj({
+                 "prospectId": _id("prospect"),
+                 "type": _enum(LOGGABLE_ACTIVITY, "Kind of interaction."),
+                 "content": _str("What happened, in one or two sentences.", minLength=1, maxLength=4000),
+                 "occurredAt": _str("When it happened: YYYY-MM-DD, YYYY-MM-DDTHH:MM (user's local time) or ISO-8601 with offset. Defaults to now."),
+             }, ["prospectId", "type", "content"]), log_activity, "write", "Logging the activity…", "the timeline"),
+        Tool("schedule_follow_up", "Create a follow-up reminder for a prospect.",
+             _obj({
+                 "prospectId": _id("prospect"),
+                 "title": _str("What to do, e.g. 'Check in on proposal'.", minLength=1, maxLength=200),
+                 "channel": _enum(FOLLOW_UP_CHANNEL, "How to follow up (default email)."),
+                 "dueAt": _str("When: YYYY-MM-DD (defaults to 09:00 local), YYYY-MM-DDTHH:MM in the user's local time, or ISO-8601 with offset.", minLength=10),
+             }, ["prospectId", "title", "dueAt"]), schedule_follow_up, "write", "Scheduling the follow-up…", "follow-ups"),
+        Tool("complete_follow_up", "Mark a follow-up reminder as done.",
+             _obj({"followUpId": _id("follow-up")}, ["followUpId"]), complete_follow_up, "write", "Closing the follow-up…", "follow-ups"),
+        Tool("create_project", "Create a project, optionally linked to a client prospect.",
+             _obj(_PROJECT_PROPS, ["name"]), create_project, "write", "Creating the project…", "projects"),
+        Tool("update_project", "Change fields of a project (only send fields that change).",
+             _obj({"projectId": _id("project"), **_PROJECT_PROPS}, ["projectId"]), update_project, "write", "Updating the project…", "projects"),
+        Tool("start_timer", "Start a live timer (stops any running one first). Link a task or project when known.",
+             _obj({
+                 "description": _str("What is being worked on."),
+                 "taskId": _id("task"),
+                 "projectId": _id("project"),
+                 "billable": {"type": "boolean", "description": "Billable time (default true)."},
+             }), start_timer, "write", "Starting the timer…", "your timer"),
+        Tool("stop_timer", "Stop the running timer, if any.", _obj({}), stop_timer, "write", "Stopping the timer…", "your timer"),
+        Tool("log_time", "Add a manual time entry for work already done.",
+             _obj({
+                 "minutes": _int("Duration in minutes.", minimum=1, maximum=1440),
+                 "date": _date("Day the work happened (default today)."),
+                 "startTime": _str("Local start time HH:MM (24h). If omitted: ends now for today, starts 09:00 for other days.", pattern=r"^([01]?\d|2[0-3]):[0-5]\d$"),
+                 "description": _str("What was done."),
+                 "taskId": _id("task"),
+                 "projectId": _id("project"),
+                 "billable": {"type": "boolean", "description": "Billable time."},
+             }, ["minutes"]), log_time, "write", "Logging your time…", "your time log"),
+        # ---- needs confirmation
+        Tool("delete_task", "Permanently delete a task and its subtasks. The user is asked to confirm; just call it.",
+             _obj({"taskId": _id("task")}, ["taskId"]), delete_task, "confirm", "Preparing to delete the task…", "tasks", confirm_delete_task),
+        Tool("delete_prospect", "Permanently delete a prospect with its activities and follow-ups. The user is asked to confirm; just call it.",
+             _obj({"prospectId": _id("prospect")}, ["prospectId"]), delete_prospect, "confirm", "Preparing to delete the prospect…", "your pipeline", confirm_delete_prospect),
+        Tool("delete_project", "Permanently delete a project. The user is asked to confirm; just call it.",
+             _obj({"projectId": _id("project")}, ["projectId"]), delete_project, "confirm", "Preparing to delete the project…", "projects", confirm_delete_project),
+        Tool("bulk_update_tasks", "Apply the same change to several tasks at once (e.g. reschedule, reprioritise, close). The user is asked to confirm; just call it.",
+             _obj({
+                 "taskIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 50, "description": "Task UUIDs from list_tasks."},
+                 "changes": _obj({
+                     "status": _enum(TASK_STATUS, "New status."),
+                     "priority": _enum(TASK_PRIORITY, "New priority."),
+                     "dueDate": _date("New due date.", nullable=True),
+                     "projectId": {**_id("project"), "type": ["string", "null"]},
+                     "tags": _TAGS,
+                 }, [], minProperties=1),
+             }, ["taskIds", "changes"]), bulk_update_tasks, "confirm", "Preparing a bulk update…", "tasks", confirm_bulk_update),
+        # ---- pure LLM
+        Tool("draft_email", "Fetch everything needed to write an email to a prospect (history, stage, notes). You then write the email yourself in the reply.",
+             _obj({
+                 "prospectId": _id("prospect"),
+                 "purpose": _enum(EMAIL_PURPOSE, "Goal of the email (default follow_up)."),
+                 "notes": _str("Extra points the user wants included."),
+             }, ["prospectId"]), draft_email, "llm", "Gathering context for the email…", "the email"),
+        Tool("plan_day", "Build a prioritised plan for a day: ranks open tasks (overdue, due, priority, in progress) against available hours, plus follow-ups due and deals going cold. Turn the result into a concise plan.",
+             _obj({
+                 "date": _date("Day to plan (default today)."),
+                 "availableHours": _num("Focus hours available (default 6).", minimum=0.5, maximum=16),
+             }), plan_day, "llm", "Planning your day…", "your day"),
+    ]

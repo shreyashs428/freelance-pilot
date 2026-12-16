@@ -1,0 +1,62 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { CORPUS_SOURCE_TYPES, EMAIL_PURPOSES, type CorpusSourceType, type EmailPurpose } from '../common/enums';
+import { IsOptionalNotNull } from '../common/validation/validators';
+
+export class ChatActionDto {
+  @ApiProperty() @IsString() @Length(1, 200) id: string;
+  @ApiProperty() @IsBoolean() approved: boolean;
+}
+
+export class ChatContextDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) page?: string;
+  @ApiPropertyOptional({ enum: ['task', 'prospect', 'project'] }) @IsOptional() @IsIn(['task', 'prospect', 'project']) entityType?: 'task' | 'prospect' | 'project';
+  @ApiPropertyOptional() @IsOptional() @IsUUID() entityId?: string;
+}
+
+export class ChatDto {
+  @ApiPropertyOptional() @IsOptional() @IsUUID() conversationId?: string;
+  @ApiPropertyOptional({ maxLength: 8000 }) @IsOptionalNotNull() @IsString() @Length(1, 8000) message?: string;
+  @ApiPropertyOptional({ type: ChatActionDto }) @IsOptionalNotNull() @ValidateNested() @Type(() => ChatActionDto) action?: ChatActionDto;
+  @ApiPropertyOptional({ type: ChatContextDto }) @IsOptional() @ValidateNested() @Type(() => ChatContextDto) context?: ChatContextDto;
+}
+
+export class BreakdownDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() create?: boolean;
+}
+
+export class DraftEmailDto {
+  @ApiProperty() @IsUUID() prospectId: string;
+  @ApiProperty({ enum: EMAIL_PURPOSES }) @IsIn(EMAIL_PURPOSES) purpose: EmailPurpose;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) notes?: string;
+}
+
+export class RagSearchDto {
+  @ApiProperty() @IsString() @Length(1, 1000) query: string;
+  @ApiPropertyOptional({ minimum: 1, maximum: 20 }) @IsOptional() @IsInt() @Min(1) @Max(20) k?: number;
+  @ApiPropertyOptional({ enum: CORPUS_SOURCE_TYPES, isArray: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsIn(CORPUS_SOURCE_TYPES, { each: true })
+  sourceTypes?: CorpusSourceType[];
+  @ApiPropertyOptional() @IsOptional() @IsUUID() prospectId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() projectId?: string;
+  @ApiPropertyOptional({ enum: ['auto', 'llm', 'heuristic', 'off'] }) @IsOptional() @IsIn(['auto', 'llm', 'heuristic', 'off']) rerank?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() expand?: boolean;
+}
