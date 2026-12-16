@@ -7,7 +7,6 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -19,7 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { INVOICE_FILTERS, INVOICE_STATUSES, type InvoiceFilter, type InvoiceStatus } from '../common/enums';
-import { IsDateOnly, IsOptionalNotNull, ToBoolean, Trim } from '../common/validation/validators';
+import { IsDateOnly, IsOptionalNotNull, IsTimestamp, ToBoolean, Trim } from '../common/validation/validators';
 
 const money = { allowNaN: false, allowInfinity: false, maxDecimalPlaces: 4 } as const;
 const emptyToNull = Transform(({ value }) => (typeof value === 'string' && !value.trim() ? null : value));
@@ -77,9 +76,9 @@ export class CreateInvoiceDto extends InvoiceFieldsDto {
 
 export class UpdateInvoiceDto extends InvoiceFieldsDto {
   @ApiPropertyOptional({ enum: INVOICE_STATUSES }) @IsOptionalNotNull() @IsIn(INVOICE_STATUSES) status?: InvoiceStatus;
-  @ApiPropertyOptional({ description: 'When the payment arrived (with status=paid); defaults to now' })
-  @IsOptional()
-  @IsISO8601({ strict: true })
+  @ApiPropertyOptional({ description: 'When the payment arrived (with status=paid); defaults to now. A bare date means noon in the user\'s timezone.' })
+  @IsOptionalNotNull()
+  @IsTimestamp()
   paidAt?: string;
 
   @ApiPropertyOptional({ type: [InvoiceItemDto], description: 'Draft only: the full new list of lines. Time lines left out release their entries.' })

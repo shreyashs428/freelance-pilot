@@ -10,7 +10,7 @@ import {
   ValidateIf,
   ValidationOptions,
 } from 'class-validator';
-import { isDateString, isValidTimezone } from '../utils/time';
+import { isDateString, isTimestampString, isValidTimezone } from '../utils/time';
 import { parseBoolean } from '../utils/text';
 
 /** Optional, but when present must not be null (for non-nullable columns in PATCH bodies). */
@@ -27,6 +27,21 @@ export function IsDateOnly(options?: ValidationOptions): PropertyDecorator {
       propertyName: String(propertyName),
       options: { message: `${String(propertyName)} must be a date in YYYY-MM-DD format`, ...options },
       validator: { validate: (v: unknown) => isDateString(v) },
+    });
+}
+
+/**
+ * A timestamp the services can read: `YYYY-MM-DD`, `YYYY-MM-DDTHH:mm[:ss[.fff]]` with an optional
+ * `Z` / offset. Values without an offset are read in the user's timezone (see `parseUserTimestamp`).
+ */
+export function IsTimestamp(options?: ValidationOptions): PropertyDecorator {
+  return (target: object, propertyName: string | symbol) =>
+    registerDecorator({
+      name: 'isTimestamp',
+      target: target.constructor,
+      propertyName: String(propertyName),
+      options: { message: `${String(propertyName)} must be an ISO-8601 timestamp (YYYY-MM-DDTHH:mm[:ss][Z|±HH:mm]) or a YYYY-MM-DD date`, ...options },
+      validator: { validate: (v: unknown) => isTimestampString(v) },
     });
 }
 

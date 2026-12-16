@@ -896,7 +896,7 @@ on('POST', '/auth/register', ({ body }) => {
   // Like the backend: the shared demo account's address can't be registered.
   if (String(body.email ?? '').trim().toLowerCase() === DEMO_EMAIL) return error(409, 'This email address is reserved for the demo account', 'Conflict')
   db = seed()
-  db.user = { ...db.user, name: String(body.name), email: String(body.email) }
+  db.user = { ...db.user, name: String(body.name), email: String(body.email), ...(typeof body.timezone === 'string' && body.timezone ? { timezone: body.timezone } : {}) }
   save()
   return authResponse()
 })

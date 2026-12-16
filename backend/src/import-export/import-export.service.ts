@@ -5,6 +5,7 @@ import { EntityManager, IsNull } from 'typeorm';
 import { DbService } from '../common/database/db.service';
 import { parseCsv, toCsv, type CsvCell } from '../common/utils/csv';
 import { normalizeTags } from '../common/utils/text';
+import { localDate, safeTimezone } from '../common/utils/time';
 import { Project } from '../projects/project.entity';
 import { normalizeEmail, normalizeName } from '../prospects/merge';
 import { Prospect } from '../prospects/prospect.entity';
@@ -17,6 +18,12 @@ import { TasksService } from '../tasks/tasks.service';
 import type { User } from '../users/user.entity';
 import { MAX_IMPORT_ROWS, type DuplicateMode, type ImportCommitDto, type ImportPreviewDto } from './import-export.dto';
 import { buildRow, FIELDS, suggestMapping, type ImportEntity } from './import-spec';
+
+/** Calendar date of a stored UTC timestamp in the user's timezone (exports show local days). */
+function localDay(user: User): (iso: string | null | undefined) => string | null {
+  const tz = safeTimezone(user.timezone);
+  return (iso) => (iso ? localDate(iso, tz) : null);
+}
 
 export type ImportRowStatus = 'new' | 'duplicate' | 'invalid';
 
@@ -74,6 +81,7 @@ export class ImportExportService {
 
   private async exportProspects(user: User): Promise<string> {
     const rows = await this.prospects.list(user, {});
+    const day = localDay(user);
     const header = ['Name', 'Company', 'Email', 'Phone', 'Website', 'Source', 'Stage', 'Value', 'Probability', 'Expected close date', 'Tags', 'Lead score', 'Last contacted', 'Lost reason', 'Notes', 'Created'];
     const body: CsvCell[][] = rows.map((p) => [
       p.name,
@@ -88,16 +96,17 @@ export class ImportExportService {
       p.expectedCloseDate,
       p.tags.join('; '),
       p.score,
-      p.lastContactedAt?.slice(0, 10) ?? null,
+      day(p.lastContactedAt),
       p.lostReason,
       p.notes,
-      p.createdAt.slice(0, 10),
+      day(p.createdAt),
     ]);
     return toCsv([header, ...body]);
   }
 
   private async exportTasks(user: User): Promise<string> {
     const rows = await this.tasks.list(user, { includeDone: true });
+    const day = localDay(user);
     const header = ['Title', 'Status', 'Priority', 'Due date', 'Estimate (min)', 'Project', 'Prospect', 'Tags', 'Repeats', 'Tracked (min)', 'Completed at', 'Created', 'Description'];
     const body: CsvCell[][] = rows.map((t) => [
       t.title,
@@ -110,8 +119,8 @@ export class ImportExportService {
       t.tags.join('; '),
       t.recurrence ? describeRecurrence(t.recurrence) : null,
       t.trackedMinutes,
-      t.completedAt?.slice(0, 10) ?? null,
-      t.createdAt.slice(0, 10),
+      day(t.completedAt),
+      day(t.createdAt),
       t.description,
     ]);
     return toCsv([header, ...body]);

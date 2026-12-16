@@ -105,4 +105,16 @@ describe('computePipelineAnalytics', () => {
     expect(e.funnel.every((f) => f.reached === 0)).toBe(true);
     expect(e.bySource).toEqual([]);
   });
+
+  it('starts the look-back window at local midnight on the 1st, not UTC midnight (Round 7)', () => {
+    // 1 month back from Dec 16 = December. 03:00 on Dec 1 in Kolkata is still Nov 30 in UTC;
+    // 20:00 on Nov 30 in New York is already Dec 1 in UTC.
+    const kolkataDec = p({ id: 'k-dec', createdAt: '2026-11-30T21:30:00Z' });
+    const k = computePipelineAnalytics({ prospects: [kolkataDec], changes: [], now, tz: 'Asia/Kolkata', months: 1 });
+    expect(k.funnel[0].reached).toBe(1);
+    const nyNov = p({ id: 'ny-nov', createdAt: '2026-12-01T01:00:00Z' });
+    const ny = computePipelineAnalytics({ prospects: [nyNov], changes: [], now, tz: 'America/New_York', months: 1 });
+    expect(ny.funnel[0].reached).toBe(0);
+  });
 });
+

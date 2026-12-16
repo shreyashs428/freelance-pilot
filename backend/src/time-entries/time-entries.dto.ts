@@ -1,8 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsISO8601, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import { IsDateOnly, IsOptionalNotNull } from '../common/validation/validators';
-
-const iso = { message: (a: { property: string }) => `${a.property} must be an ISO-8601 timestamp` };
+import { IsBoolean, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsDateOnly, IsOptionalNotNull, IsTimestamp } from '../common/validation/validators';
 
 export class StartTimerDto {
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(500) description?: string | null;
@@ -12,13 +10,13 @@ export class StartTimerDto {
 }
 
 export class CreateTimeEntryDto extends StartTimerDto {
-  @ApiProperty() @IsISO8601({ strict: true }, iso) startedAt: string;
-  @ApiProperty() @IsISO8601({ strict: true }, iso) endedAt: string;
+  @ApiProperty() @IsTimestamp() startedAt: string;
+  @ApiProperty() @IsTimestamp() endedAt: string;
 }
 
 export class UpdateTimeEntryDto extends StartTimerDto {
-  @ApiPropertyOptional() @IsOptionalNotNull() @IsISO8601({ strict: true }, iso) startedAt?: string;
-  @ApiPropertyOptional() @IsOptionalNotNull() @IsISO8601({ strict: true }, iso) endedAt?: string;
+  @ApiPropertyOptional() @IsOptionalNotNull() @IsTimestamp() startedAt?: string;
+  @ApiPropertyOptional() @IsOptionalNotNull() @IsTimestamp() endedAt?: string;
 }
 
 export class TimeEntryQueryDto {

@@ -13,6 +13,7 @@ import { addDays, formatClock, formatCurrency, formatDayHeading, formatDuration,
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import type { TimeEntry } from '@/types'
+import { manualRange } from './manual-range'
 import { useCreateTimeEntry, useDeleteTimeEntry, useRunningTimer, useStartTimer, useStopTimer, useTimeEntries, useUpdateTimeEntry } from './hooks'
 
 function LiveTimer() {
@@ -130,9 +131,8 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const startedAt = new Date(`${date}T${from}`)
-    const endedAt = new Date(`${date}T${to}`)
-    if (!(endedAt > startedAt)) return setError('End time must be after start time')
+    const span = manualRange(date, from, to)
+    if (!span || span.minutes <= 0) return setError('Enter a start and an end time that differ')
     setError(null)
     const task = tasks.data?.find((t) => t.id === taskId)
     create.mutate(
@@ -140,14 +140,15 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
         description: description.trim() || null,
         taskId: taskId || null,
         projectId: projectId || task?.projectId || null,
-        startedAt: startedAt.toISOString(),
-        endedAt: endedAt.toISOString(),
+        startedAt: span.startedAt.toISOString(),
+        endedAt: span.endedAt.toISOString(),
         billable,
       },
       { onSuccess: onClose },
     )
   }
-  const mins = Math.max(0, (new Date(`${date}T${to}`).getTime() - new Date(`${date}T${from}`).getTime()) / 60000)
+  const range = manualRange(date, from, to)
+  const mins = range?.minutes ?? 0
 
   return (
     <Dialog
@@ -176,7 +177,7 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <Field label="From">
           <Input type="time" value={from} onChange={(e) => setFrom(e.target.value)} />
         </Field>
-        <Field label="To" error={error}>
+        <Field label="To" error={error} hint={range?.overnight ? 'Ends the next day' : undefined}>
           <Input type="time" value={to} onChange={(e) => setTo(e.target.value)} />
         </Field>
         <Field label="Task" className="sm:col-span-3">

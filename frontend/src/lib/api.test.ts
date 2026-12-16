@@ -31,6 +31,18 @@ describe('api layer', () => {
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok')
   })
 
+  it('signs up in the device time zone, so the server agrees on today and overdue (Round 7)', async () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Asia/Kolkata' } as Intl.ResolvedDateTimeFormatOptions)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ accessToken: 't', user: USER }, 201))
+    await api.auth.register({ name: 'Asha', email: 'asha@example.com', password: 'password123' })
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ name: 'Asha', email: 'asha@example.com', password: 'password123', timezone: 'Asia/Kolkata' })
+    // A browser that can't tell its zone sends none (the server then keeps its default).
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Etc/Unknown' } as Intl.ResolvedDateTimeFormatOptions)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ accessToken: 't', user: USER }, 201))
+    await api.auth.register({ name: 'B', email: 'b@example.com', password: 'password123' })
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).not.toHaveProperty('timezone')
+  })
+
   it('returns null for empty 200 bodies (running timer)', async () => {
     fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
     await expect(api.time.running()).resolves.toBeNull()

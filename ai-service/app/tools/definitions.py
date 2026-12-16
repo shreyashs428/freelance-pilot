@@ -308,7 +308,10 @@ async def move_prospect_stage(ctx: ToolContext, args: dict[str, Any]) -> ToolOut
 async def log_activity(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     body: dict[str, Any] = {"type": args["type"], "content": args["content"]}
     if args.get("occurredAt"):
-        body["occurredAt"] = to_utc_iso(resolve_moment(args["occurredAt"], ctx.tz, default_time=ctx.now.timetz().replace(tzinfo=None)))
+        try:
+            body["occurredAt"] = to_utc_iso(resolve_moment(args["occurredAt"], ctx.tz, default_time=ctx.now.timetz().replace(tzinfo=None)))
+        except ValueError as exc:
+            return ToolOutcome(False, f"{exc}. Use YYYY-MM-DD, YYYY-MM-DDTHH:MM (local time) or ISO-8601 with an offset.")
     a = await ctx.backend.post(f"/prospects/{args['prospectId']}/activities", body)
     return ToolOutcome(True, f"Logged {args['type']} on the prospect timeline", data=_without_none({"id": a.get("id"), "prospectId": args["prospectId"], "type": a.get("type")}), model=C.activity(a))
 
@@ -747,9 +750,13 @@ async def update_invoice_status(ctx: ToolContext, args: dict[str, Any]) -> ToolO
         if args["status"] != "paid":
             return ToolOutcome(False, "paidAt can only be given when marking an invoice as paid.")
         try:
-            body["paidAt"] = to_utc_iso(resolve_moment(args["paidAt"], ctx.tz, default_time=time(12, 0)))
+            paid = resolve_moment(args["paidAt"], ctx.tz, default_time=time(12, 0))
         except ValueError as exc:
             return ToolOutcome(False, str(exc))
+        # "Paid today" before noon must not become a future time (the backend refuses those).
+        if paid > ctx.now and paid.astimezone(ctx.tz).date() == ctx.now.date():
+            paid = ctx.now
+        body["paidAt"] = to_utc_iso(paid)
     v = await ctx.backend.patch(f"/invoices/{args['invoiceId']}", body)
     label = {"sent": "sent", "paid": "paid", "draft": "a draft again"}[args["status"]]
     if v.get("status") == "overdue":

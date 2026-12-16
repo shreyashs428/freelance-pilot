@@ -9,7 +9,6 @@ import {
   IsEmail,
   IsIn,
   IsInt,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -29,7 +28,7 @@ import {
   type ProspectSource,
   type ProspectStage,
 } from '../common/enums';
-import { IsDateOnly, IsOptionalNotNull, IsTags, ToBoolean, Trim } from '../common/validation/validators';
+import { IsDateOnly, IsOptionalNotNull, IsTags, IsTimestamp, ToBoolean, Trim } from '../common/validation/validators';
 import { MERGE_FIELDS, type MergeChoice, type MergeField } from './merge';
 import { Transform } from 'class-transformer';
 
@@ -107,5 +106,5 @@ export class ReorderProspectsDto {
 export class CreateActivityDto {
   @ApiProperty({ enum: ACTIVITY_TYPES }) @IsIn(ACTIVITY_TYPES) type: ActivityType;
   @ApiProperty() @Trim() @IsString() @Length(1, 20000) content: string;
-  @ApiPropertyOptional() @IsOptionalNotNull() @IsISO8601({ strict: true }, { message: 'occurredAt must be an ISO-8601 timestamp' }) occurredAt?: string;
+  @ApiPropertyOptional() @IsOptionalNotNull() @IsTimestamp() occurredAt?: string;
 }

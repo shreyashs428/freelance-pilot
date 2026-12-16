@@ -6,7 +6,7 @@ import { findOwned } from '../common/database/owned';
 import type { FollowUpChannel } from '../common/enums';
 import type { OkResponse } from '../common/types';
 import { idsOf } from '../common/utils/sql';
-import { localClock, toIso } from '../common/utils/time';
+import { localClock, parseUserTimestamp, safeTimezone } from '../common/utils/time';
 import { Prospect } from '../prospects/prospect.entity';
 import type { User } from '../users/user.entity';
 import { FollowUp } from './follow-up.entity';
@@ -23,6 +23,9 @@ export interface FollowUpView {
   completedAt: string | null;
   createdAt: string;
 }
+
+/** A follow-up given as a bare date is due at 09:00 local time (as the copilot assumes too). */
+const DEFAULT_FOLLOW_UP_MINUTES = 9 * 60;
 
 @Injectable()
 export class FollowUpsService {
@@ -81,7 +84,7 @@ export class FollowUpsService {
         prospectId: dto.prospectId,
         title: dto.title.trim(),
         channel: dto.channel ?? 'email',
-        dueAt: toIso(dto.dueAt),
+        dueAt: parseUserTimestamp(dto.dueAt, safeTimezone(user.timezone), DEFAULT_FOLLOW_UP_MINUTES),
         done: false,
         completedAt: null,
       });
@@ -95,7 +98,7 @@ export class FollowUpsService {
       const f = await findOwned(m, FollowUp, user.id, id, 'Follow-up');
       if (dto.title !== undefined) f.title = dto.title.trim();
       if (dto.channel !== undefined) f.channel = dto.channel;
-      if (dto.dueAt !== undefined) f.dueAt = toIso(dto.dueAt);
+      if (dto.dueAt !== undefined) f.dueAt = parseUserTimestamp(dto.dueAt, safeTimezone(user.timezone), DEFAULT_FOLLOW_UP_MINUTES);
       if (dto.done !== undefined && dto.done !== !!f.done) {
         f.done = dto.done;
         f.completedAt = dto.done ? new Date().toISOString() : null;

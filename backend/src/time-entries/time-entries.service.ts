@@ -6,7 +6,7 @@ import { findOwned } from '../common/database/owned';
 import type { OkResponse } from '../common/types';
 import { idsOf } from '../common/utils/sql';
 import { cleanText } from '../common/utils/text';
-import { addDays, minutesBetween, safeTimezone, startOfLocalDay, toIso } from '../common/utils/time';
+import { addDays, minutesBetween, parseUserTimestamp, safeTimezone, startOfLocalDay } from '../common/utils/time';
 import { Invoice } from '../invoices/invoice.entity';
 import { Project } from '../projects/project.entity';
 import { Task } from '../tasks/task.entity';
@@ -112,8 +112,9 @@ export class TimeEntriesService {
   }
 
   async create(user: User, dto: CreateTimeEntryDto): Promise<TimeEntryView> {
-    const startedAt = toIso(dto.startedAt);
-    const endedAt = toIso(dto.endedAt);
+    const tz = safeTimezone(user.timezone);
+    const startedAt = parseUserTimestamp(dto.startedAt, tz);
+    const endedAt = parseUserTimestamp(dto.endedAt, tz);
     TimeEntriesService.checkRange(startedAt, endedAt);
     return this.db.write(async (m) => {
       const links = await this.resolveLinks(m, user.id, dto);
@@ -141,8 +142,8 @@ export class TimeEntriesService {
       Object.assign(e, await this.resolveLinks(m, user.id, dto, e));
       if (dto.description !== undefined) e.description = cleanText(dto.description);
       if (dto.billable !== undefined) e.billable = dto.billable;
-      if (dto.startedAt !== undefined) e.startedAt = toIso(dto.startedAt);
-      if (dto.endedAt !== undefined) e.endedAt = toIso(dto.endedAt);
+      if (dto.startedAt !== undefined) e.startedAt = parseUserTimestamp(dto.startedAt, safeTimezone(user.timezone));
+      if (dto.endedAt !== undefined) e.endedAt = parseUserTimestamp(dto.endedAt, safeTimezone(user.timezone));
       if (e.endedAt) {
         TimeEntriesService.checkRange(e.startedAt, e.endedAt);
         e.minutes = minutesBetween(e.startedAt, e.endedAt);

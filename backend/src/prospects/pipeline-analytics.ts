@@ -1,6 +1,6 @@
 import { ACTIVE_STAGES, PROSPECT_SOURCES, PROSPECT_STAGES, type ProspectSource, type ProspectStage } from '../common/enums';
 import { round2 } from '../common/utils/text';
-import { addMonths, localDate } from '../common/utils/time';
+import { addMonths, localDate, startOfLocalDay } from '../common/utils/time';
 import { dateDiff, detectStale, type StaleInfo } from './stale';
 
 /**
@@ -161,7 +161,8 @@ export function computePipelineAnalytics(input: AnalyticsInput): PipelineAnalyti
   const today = localDate(now, tz);
   const thisMonth = today.slice(0, 7);
   const fromMonth = addMonths(thisMonth, -(months - 1));
-  const fromIso = new Date(`${fromMonth}-01T00:00:00Z`).toISOString();
+  // The window starts at local midnight on the 1st (not UTC midnight), like every other month bucket.
+  const fromIso = startOfLocalDay(`${fromMonth}-01`, tz).toISOString();
   const nowIso = now.toISOString();
 
   const changesBy = new Map<string, StageChange[]>();

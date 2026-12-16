@@ -7,7 +7,7 @@ import type { InvoiceStatus, InvoiceViewStatus } from '../common/enums';
 import type { OkResponse } from '../common/types';
 import { idsOf, whereContains } from '../common/utils/sql';
 import { cleanText, round2 } from '../common/utils/text';
-import { addDays, lastNMonths, localClock, localDate, startOfLocalDay, toIso, type LocalClock } from '../common/utils/time';
+import { addDays, lastNMonths, localClock, localDate, parseUserTimestamp, startOfLocalDay, type LocalClock } from '../common/utils/time';
 import { Project } from '../projects/project.entity';
 import { Prospect } from '../prospects/prospect.entity';
 import { Task } from '../tasks/task.entity';
@@ -521,6 +521,8 @@ export class InvoicesService {
 
       if (dto.paidAt !== undefined && target !== 'paid') throw new BadRequestException('paidAt can only be set on a paid invoice');
       const now = new Date().toISOString();
+      // A bare date is noon in the user's timezone (or now, for today before noon).
+      const paidAt = dto.paidAt ? parseUserTimestamp(dto.paidAt, localClock(user.timezone).tz, 12 * 60, new Date(now)) : null;
       if (dto.status && dto.status !== inv.status) {
         if (!TRANSITIONS[inv.status].includes(dto.status)) {
           throw new ConflictException(`A ${inv.status} invoice cannot be marked ${dto.status}`);
@@ -532,12 +534,12 @@ export class InvoicesService {
           inv.sentAt ??= now;
           inv.paidAt = null;
         } else {
-          inv.paidAt = dto.paidAt ? toIso(dto.paidAt) : now;
+          inv.paidAt = paidAt ?? now;
           inv.sentAt ??= inv.paidAt;
         }
         inv.status = dto.status;
-      } else if (dto.paidAt !== undefined) {
-        inv.paidAt = toIso(dto.paidAt);
+      } else if (paidAt) {
+        inv.paidAt = paidAt;
       }
       if (inv.paidAt && inv.paidAt > new Date(Date.now() + 60_000).toISOString()) throw new BadRequestException('paidAt cannot be in the future');
       inv.updatedAt = now;

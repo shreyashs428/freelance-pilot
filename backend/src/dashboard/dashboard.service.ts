@@ -88,6 +88,7 @@ export class DashboardService {
     // ---- tasks
     const open = tasks.filter((t) => t.status !== 'done');
     const weekStartIso = clock.startOfWeek.toISOString();
+    const weekEndIso = addDaysIso(clock.weekStart, 7, clock.tz);
     const todayTaskRows = open
       .filter((t) => t.dueDate && t.dueDate <= clock.today)
       .sort(
@@ -126,7 +127,7 @@ export class DashboardService {
       const minutes = entryMinutes(e, now);
       const day = localDate(e.startedAt, clock.tz);
       if (byDay.has(day)) byDay.set(day, byDay.get(day)! + minutes);
-      if (e.startedAt >= weekStartIso && e.startedAt < addDaysIso(clock.today, 7, clock.tz)) {
+      if (e.startedAt >= weekStartIso && e.startedAt < weekEndIso) {
         minutesThisWeek += minutes;
         if (e.billable) {
           billableMinutes += minutes;

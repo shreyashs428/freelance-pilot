@@ -14,6 +14,52 @@ export function toIso(value: Date | string | number): string {
   return new Date(value).toISOString();
 }
 
+const TIMESTAMP_RE = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
+
+/**
+ * True for the timestamp forms the API accepts: `YYYY-MM-DD`, `YYYY-MM-DDTHH:mm[:ss[.fff]]`
+ * (a space may replace the `T`), optionally followed by `Z` or an offset (`+05:30`, `-0300`, `+02`).
+ * Unlike class-validator's `IsISO8601`, week dates, ordinal dates and basic formats that
+ * `new Date()` cannot read are refused, and the date and time must exist on a calendar.
+ */
+export function isTimestampString(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = TIMESTAMP_RE.exec(value.trim());
+  if (!m || !isDateString(m[1])) return false;
+  if (m[2] !== undefined && (+m[2] > 23 || +m[3] > 59 || (m[4] !== undefined && +m[4] > 59))) return false;
+  if (m[6] && m[6] !== 'Z') {
+    const off = m[6].replace(':', '');
+    if (+off.slice(1, 3) > 14 || (off.length > 3 && +off.slice(3, 5) > 59)) return false;
+  }
+  return true;
+}
+
+/**
+ * Normalises a timestamp sent by a client to the stored UTC form (`…Z`). A value without an offset
+ * is a wall-clock time in the user's timezone `tz`, never the server's; a bare date means
+ * `defaultMinutes` after local midnight on that day (never later than `dateOnlyNotAfter`, so "today"
+ * can mean "now" for past events). Throws a RangeError for unreadable values.
+ */
+export function parseUserTimestamp(value: string, tz: string, defaultMinutes = 0, dateOnlyNotAfter?: Date): string {
+  const m = TIMESTAMP_RE.exec(value.trim());
+  if (!m || !isTimestampString(value)) throw new RangeError(`Invalid timestamp: ${value}`);
+  const [, date, hh, mm, ss, frac, offset] = m;
+  if (hh === undefined) {
+    const at = zonedTimeToUtc(date, defaultMinutes, tz);
+    const capped = dateOnlyNotAfter && at > dateOnlyNotAfter && localDate(dateOnlyNotAfter, tz) === date ? dateOnlyNotAfter : at;
+    return capped.toISOString();
+  }
+  if (offset) {
+    const norm = offset === 'Z' ? 'Z' : offset.length === 3 ? `${offset}:00` : offset.includes(':') ? offset : `${offset.slice(0, 3)}:${offset.slice(3)}`;
+    const ms = frac ? Math.floor(Number(`0.${frac}`) * 1000) : 0;
+    const t = Date.parse(`${date}T${hh}:${mm}:${ss ?? '00'}${norm}`);
+    return new Date(t + ms).toISOString();
+  }
+  const base = zonedTimeToUtc(date, +hh * 60 + +mm, tz).getTime();
+  const extra = (ss ? +ss * 1000 : 0) + (frac ? Math.floor(Number(`0.${frac}`) * 1000) : 0);
+  return new Date(base + extra).toISOString();
+}
+
 /** True when `tz` is an IANA zone known to this runtime. */
 export function isValidTimezone(tz: unknown): tz is string {
   if (typeof tz !== 'string' || !tz.trim()) return false;
@@ -103,22 +149,37 @@ function parseDate(dateStr: string): [number, number, number] {
 
 /** UTC instant of local midnight at the start of `dateStr` in `tz` (DST-safe). */
 export function startOfLocalDay(dateStr: string, tz: string): Date {
-  const [y, mo, d] = parseDate(dateStr);
-  const guess = Date.UTC(y, mo - 1, d);
-  let result = guess - tzOffsetMs(new Date(guess), tz);
-  const corrected = guess - tzOffsetMs(new Date(result), tz);
-  if (corrected !== result) result = corrected;
-  return new Date(result);
+  return zonedTimeToUtc(dateStr, 0, tz);
 }
 
-/** UTC instant of a local wall-clock time (`minutesOfDay` after midnight) on `dateStr` in `tz` (DST-safe). */
+/**
+ * UTC instant of a local wall-clock time (`minutesOfDay` after midnight) on `dateStr` in `tz`.
+ * DST-safe: an ambiguous time (clocks went back) resolves to its first occurrence, and a time that
+ * does not exist (clocks jumped forward, e.g. midnight on a spring-forward day in Santiago or
+ * Havana, or 02:30 in New York) moves forward by the size of the gap, so the result always lies on
+ * the requested local day.
+ */
 export function zonedTimeToUtc(dateStr: string, minutesOfDay: number, tz: string): Date {
   const [y, mo, d] = parseDate(dateStr);
+  const zone = safeTimezone(tz);
   const guess = Date.UTC(y, mo - 1, d, 0, minutesOfDay);
-  let result = guess - tzOffsetMs(new Date(guess), tz);
-  const corrected = guess - tzOffsetMs(new Date(result), tz);
-  if (corrected !== result) result = corrected;
-  return new Date(result);
+  const before = guess - tzOffsetMs(new Date(guess - 86_400_000), zone);
+  const after = guess - tzOffsetMs(new Date(guess + 86_400_000), zone);
+  const wanted = new Date(guess);
+  const matches = (t: number) => {
+    const w = wallClock(new Date(t), zone);
+    return (
+      w.year === wanted.getUTCFullYear() &&
+      w.month === wanted.getUTCMonth() + 1 &&
+      w.day === wanted.getUTCDate() &&
+      w.hour === wanted.getUTCHours() &&
+      w.minute === wanted.getUTCMinutes()
+    );
+  };
+  const exact = [before, after].filter(matches);
+  if (exact.length) return new Date(Math.min(...exact));
+  // In a gap: read the wall time with the offset in force before the jump, which lands after it.
+  return new Date(Math.max(before, after));
 }
 
 /** Local wall-clock minutes after midnight of an instant in `tz`. */

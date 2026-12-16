@@ -8,7 +8,7 @@ Three services:
 | `backend/` | NestJS + TypeORM + SQLite (better-sqlite3) | 3000 | REST under `/api`. Owns all data, auth and conversation history. Proxies AI calls to the AI service. |
 | `ai-service/` | FastAPI (Python 3.11+) | 8000 | Agent loop + tools. Tools call the backend REST API **with the end user's JWT**, so the agent can only touch that user's data. |
 
-All JSON is camelCase. Timestamps are ISO-8601 strings (UTC, e.g. `2026-12-16T09:30:00.000Z`). Calendar-only dates (`dueDate`, `startDate`) are `YYYY-MM-DD` strings or `null`. IDs are UUID strings. Money is a plain number in the user's currency.
+All JSON is camelCase. Timestamps are ISO-8601 strings (UTC, e.g. `2026-12-16T09:30:00.000Z`). Timestamps sent *to* the backend (`dueAt`, `startedAt`, `endedAt`, `occurredAt`, `paidAt`) may be `YYYY-MM-DDTHH:mm[:ss[.fff]]` with `Z` or an offset, or without one, which means wall-clock time in the user's timezone (Round 7); a bare `YYYY-MM-DD` is accepted where noted. Week, ordinal and basic ISO forms are refused with `400`. Calendar-only dates (`dueDate`, `startDate`) are `YYYY-MM-DD` strings or `null`. IDs are UUID strings. Money is a plain number in the user's currency.
 
 Errors from the backend: `{ "statusCode": 400, "message": "text or string[]", "error": "Bad Request" }`.
 
@@ -89,7 +89,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 
 ### Health & auth
 - `GET /api/health` → `{ status: 'ok', ai: { enabled: boolean } }`
-- `POST /api/auth/register` `{ name, email, password (min 8) }` → `{ accessToken, user }`. `409` when the address is the demo account's (`demo@freelancepilot.app`, any case), which is reserved.
+- `POST /api/auth/register` `{ name, email, password (min 8), timezone? (IANA, default 'UTC'; the web app sends the device's zone) }` → `{ accessToken, user }`. `409` when the address is the demo account's (`demo@freelancepilot.app`, any case), which is reserved.
 - `POST /api/auth/login` `{ email, password }` → `{ accessToken, user }`
 - `GET /api/auth/me` → `User`
 - `PATCH /api/auth/me` `{ name?, hourlyRate?, currency?, timezone?, businessName?, businessAddress?, taxId?, paymentInstructions?, defaultTaxRate? (0-100), paymentTermsDays? (int 0-365) }` → `User`
@@ -603,3 +603,14 @@ AccountExport {
 - Agent tools: every record id argument (`…Id`, `taskIds[]`) must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; anything else fails validation (`has an invalid format`) before a backend call. The AI service's backend client also refuses any path with a `.` or `..` segment.
 - `POST /v1/rag/purge` waits for a sync of the same user that is already running, so a purge can't be undone by it.
 - Frontend: a `401` signs the tab out only when it was answered to the token currently in use and isn't `WRONG_PASSWORD` (wrong current password now shows an inline error). Signing out (or the account changing, also from another tab) sends pending undoable deletes first and clears the copilot conversation, the focus session, open dialogs and the query cache. Tabs follow sign-in, sign-out and new tokens written by other tabs of the same browser.
+
+## Bug fixes: dates, times and time zones (Round 7)
+
+- Timestamp inputs (`POST/PATCH /api/follow-ups` `dueAt`, `POST/PATCH /api/time-entries` `startedAt`/`endedAt`, `POST /api/prospects/:id/activities` `occurredAt`, `PATCH /api/invoices/:id` `paidAt`): a value without an offset is local time in the user's timezone (it used to be the server's). A bare date means 09:00 local for `dueAt`, noon local for `occurredAt` and `paidAt` (or now, when the date is today and noon is still ahead) and local midnight for time entries. Week dates (`2026-W51-3`), ordinal dates (`2026-350`), basic formats (`20261218T1430`) and hour-only times, which used to fail with `500`, are `400`. `paidAt: null` is `400` (it used to be stored as 1970-01-01).
+- Local midnight and wall-clock times are computed DST-safely in zones whose clocks skip midnight (e.g. `America/Santiago`, `America/Havana`): days, week and month windows start on the right day, and `POST /api/calendar/reschedule` moves a follow-up whose time falls in a DST gap forward by the gap (00:30 → 01:30) instead of onto the previous day.
+- `GET /api/dashboard` `time.minutesThisWeek` / `earningsThisWeek` count Monday–Sunday of the current week only (time entered for next week no longer counts).
+- `GET /api/prospects/analytics`: the look-back window starts at local midnight on the 1st of the first month (was UTC midnight).
+- `GET /api/export/prospects|tasks`: "Last contacted", "Completed at" and "Created" are the user's local calendar days (were UTC days).
+- `POST /api/auth/register`: the web app sends the device's IANA timezone, so a new account's "today", overdue and week boundaries match what the user sees.
+- AI service: tool results reach the model with every UTC timestamp rewritten as local wall-clock time with its offset (`2026-12-17T09:00+05:30`), as do the data sent for the briefing, prospect insights, email drafts and proposals; the session prompt says so. `log_activity` answers an unreadable `occurredAt` with a clear error (was "Internal error"), and `update_invoice_status` with `paidAt` = today sends the current time before noon instead of a future noon the backend refuses.
+

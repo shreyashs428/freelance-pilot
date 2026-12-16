@@ -1,3 +1,4 @@
+import { browserTimeZone } from '@/lib/format'
 import { isAbortError } from '@/lib/utils'
 import { getToken } from '@/stores/auth'
 import type {
@@ -259,8 +260,11 @@ export const api = {
 
   auth: {
     login: (body: { email: string; password: string }) => post<AuthResponse>('/auth/login', body, { auth: false }),
-    register: (body: { name: string; email: string; password: string }) =>
-      post<AuthResponse>('/auth/register', body, { auth: false }),
+    /** New accounts start in the device's time zone (the server would otherwise assume UTC). */
+    register: (body: { name: string; email: string; password: string; timezone?: string }) => {
+      const timezone = body.timezone ?? browserTimeZone()
+      return post<AuthResponse>('/auth/register', timezone ? { ...body, timezone } : body, { auth: false })
+    },
     demo: () => post<AuthResponse>('/auth/demo', undefined, { auth: false }),
     me: () => get<User>('/auth/me'),
     updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone' | 'monthlyIncomeGoal'> & BillingProfile>) =>

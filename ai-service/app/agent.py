@@ -20,6 +20,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable
+from zoneinfo import ZoneInfo
 
 from .errors import BackendError, ProviderError, SessionExpiredError
 from .guardrails import DATA_NOTICE, GuardStats, IdGuard, guard_payload, scan
@@ -28,6 +29,7 @@ from .memory import load_memories, memory_block, rank_memories
 from .observability import RunRecorder
 from .planning import PLAN_NUDGE, needs_plan
 from .prompts import APPROVED_NOTE, MAX_STEPS_MESSAGE, REJECTED_MESSAGE, agent_system_prompt
+from .timeutil import localize_timestamps
 from .titles import generate_title
 from .rag.citations import CitationGuard
 from .rag.query import condense_followup
@@ -105,9 +107,12 @@ def _tool_result_message(results: list[ToolResult]) -> ChatMessage:
     return ChatMessage(role="tool", tool_results=results)
 
 
-def _result_for(call: ToolCall, outcome: ToolOutcome, guard: GuardStats | None = None) -> ToolResult:
-    """Tool result for the model. With guardrails, strings are defanged and flagged payloads carry a data notice."""
+def _result_for(call: ToolCall, outcome: ToolOutcome, guard: GuardStats | None = None, tz: ZoneInfo | None = None) -> ToolResult:
+    """Tool result for the model. Timestamps are shown in the user's local time (with offset); with
+    guardrails, strings are defanged and flagged payloads carry a data notice."""
     payload: Any = outcome.model_payload()
+    if tz is not None:
+        payload = localize_timestamps(payload, tz)
     if guard is not None:
         payload, found = guard_payload(payload, guard)
         if found and isinstance(payload, dict):
@@ -436,7 +441,7 @@ class Agent:
                     messages.append(ChatMessage(role="user", content="(continuing)"))
                 messages.append(ChatMessage(role="assistant", tool_calls=[call]))
             self._observe(outcome)
-            messages.append(_tool_result_message([_result_for(call, outcome, self._guard_stats())]))
+            messages.append(_tool_result_message([_result_for(call, outcome, self._guard_stats(), self.ctx.tz)]))
             extra = APPROVED_NOTE
         elif not messages or messages[-1].role != "user":
             yield {"type": "error", "message": "There is no message to respond to."}
@@ -532,7 +537,7 @@ class Agent:
                 for extra_event in outcome.events or []:
                     yield extra_event
                 self._observe(outcome)
-                results[call.id] = _result_for(call, outcome, self._guard_stats())
+                results[call.id] = _result_for(call, outcome, self._guard_stats(), self.ctx.tz)
                 if outcome.session_expired:
                     session_expired = outcome
             if session_expired is not None:

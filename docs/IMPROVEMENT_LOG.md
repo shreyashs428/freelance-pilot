@@ -201,3 +201,40 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 387 passed (was 368), new `test_isolation_round6.py` (dot, path, query and encoded ids refused for `forget_memory` with no backend call, path ids on update, complete and get tools, real UUIDs still accepted, `BackendClient` dot-segment guard, purge during a running sync).
 - Frontend: 178 passed (33 files; was 171): `WRONG_PASSWORD` and stale-token 401s don't sign out, pending deletes sent with the old token and `keepalive` on sign-out, user state cleared on sign-out and on an account switch, new token from another tab picked up, sign-out and account switch in another tab followed.
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 45 warnings as before) clean; smoke run of backend + AI service with the demo user: dashboard 200, demo revoke `403` with the token still valid, registering ` Demo@FreelancePilot.app ` `409`, knowledge search showing `X-RateLimit-Remaining-AI: 29`, a malformed task id `404`.
+
+## Round 7: Bug fixes 2/10 – dates, times and time zones
+
+### Found
+- Backend `startOfLocalDay` / `zonedTimeToUtc`: in zones whose clocks skip midnight (America/Santiago, America/Havana) the "start" of a spring-forward day was 23:00 on the previous day, and a wall-clock time inside a DST gap moved backwards (New York 02:30 → 01:30 EST; Santiago 00:30 → 23:30 the day before), so day/week/month windows started a day early and `POST /calendar/reschedule` saved a follow-up on the previous day and then answered `400`.
+- Backend: timestamps sent without an offset (`dueAt`, `startedAt`/`endedAt`, `occurredAt`, `paidAt`) were read in the server's timezone and bare dates as UTC midnight, so "2026-12-18T14:30" from a Kolkata user landed at 01:00 the next day on a New York server, and a payment dated the 1st was booked in the previous month for negative-offset users.
+- Backend: the same fields used `IsISO8601({ strict: true })`, which accepts week dates, ordinal dates, basic formats and hour-only times that `new Date()` cannot read; those requests crashed with `500`.
+- Backend: `PATCH /invoices/:id { paidAt: null }` on a paid invoice stored `1970-01-01` as the payment date.
+- Frontend: sign-up never sent a timezone, so every new account was in UTC and the server's "today", overdue, due-today, notifications, invoice status and week boundaries disagreed with the browser for most users (wrong for 5.5 hours a day in Kolkata, from 7 pm in New York).
+- AI service: tool results (and the data for briefings, insights, email drafts and proposals) gave the model raw UTC timestamps with nothing saying so; it read a 09:00 Kolkata follow-up (03:30Z) as 3:30 and an 8 pm New York call (01:00Z) as "tomorrow".
+- AI service: `log_activity` with an unreadable `occurredAt` ("last tuesday", "2026-02-30") crashed into "Internal error while running log_activity" instead of telling the model what to send.
+- AI service: `update_invoice_status` with `paidAt` = today sent noon local time, which before noon is in the future and was refused by the backend ("paidAt cannot be in the future").
+- Backend `GET /prospects/analytics`: the look-back window started at UTC midnight on the 1st, so deals created early on the 1st in UTC+ zones (or late on the last day in UTC− zones) fell into the wrong window.
+- Backend `GET /dashboard`: "this week" time and earnings ran from Monday to today + 7 days, so time entered for next week counted towards this week.
+- Backend CSV export: "Last contacted", "Completed at" and "Created" were UTC days (`slice(0, 10)`), a day off for evening/early-morning records outside UTC.
+- Frontend: the manual time dialog refused sessions that run past midnight (22:30 → 01:15: "End time must be after start time").
+
+### Fixed
+- `zonedTimeToUtc` tries the offsets on both sides of the date, keeps the first exact match (ambiguous times → first occurrence) and moves a gap time forward by the gap; `startOfLocalDay` uses it, so every local day starts on that day.
+- New `parseUserTimestamp(value, tz, defaultMinutes, dateOnlyNotAfter)`: offset-less times are the user's wall clock, bare dates are 09:00 (follow-ups), noon (activities, payments; capped at now for today) or midnight (time entries); used by the follow-up, time-entry, activity and invoice services.
+- New `isTimestampString` / `IsTimestamp` validator (dates and times must exist, offsets ±14:00) replaces `IsISO8601` on those fields, so unreadable forms are `400`.
+- `paidAt` is `IsOptionalNotNull`.
+- `api.auth.register` sends the device's IANA zone (`browserTimeZone()`, skipped when the browser reports none or `Etc/Unknown`); the mock API stores it.
+- `localize_timestamps()` rewrites UTC timestamp values as local time with offset in every tool result the agent sends to the model and in the feature prompts; the session prompt says timestamps are local.
+- `log_activity` returns a clear error for an unreadable time; `update_invoice_status` uses now for "paid today" before noon.
+- Analytics window starts at `startOfLocalDay(first of month, tz)`.
+- Dashboard week window is `[Monday 00:00, next Monday 00:00)` local.
+- CSV export uses `localDate(…, user timezone)`.
+- New `manualRange()` treats an end time before the start time as the next day (shown as "Ends the next day"); equal times are refused.
+- Contract: accepted timestamp inputs, the meaning of offset-less values and bare dates, `timezone` on register, and a Round 7 section.
+
+### Tests
+- Backend unit: 129 passed (22 suites; was 124): DST gaps at midnight and 02:30, ambiguous times, Kolkata midnight, offset-less and bare-date parsing with caps, accepted/refused timestamp forms, local analytics window.
+- Backend e2e: 161 passed (17 suites; was 155), new `dates.e2e-spec.ts` (Kolkata follow-ups, time entries and activities, unreadable forms `400` instead of `500`, New York payment on the 1st counted this month and `paidAt: null` `400`, Santiago reschedule into a DST gap, next week's time not counted this week, local days in the CSV export). All six fail on the previous commit.
+- AI service: 391 passed (was 387), new `test_dates_round7.py` (timestamp localisation, the agent's tool result for a Kolkata user, `log_activity` errors, paid today before noon). Evals unchanged (62 scenarios, recall 100%).
+- Frontend: 182 passed (34 files; was 178): sign-up sends the device zone (and none for `Etc/Unknown`), overnight manual time ranges.
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 45 warnings as before) clean; smoke run of backend + AI service with the demo user: dashboard, notifications, calendar, analytics, export and timesheet 200; a Kolkata follow-up at "2026-12-18T14:30" stored as 09:00Z; `2026-W51-3` `400`; a Santiago follow-up rescheduled into the DST gap answered `2026-09-06 01:30`; registering with `Asia/Kolkata` kept it; knowledge search through the AI service 200.

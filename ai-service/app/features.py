@@ -23,7 +23,7 @@ from .tools import compact as C
 from .tools.base import UserProfile
 from .tools.definitions import PRIORITY_WEIGHT
 from .rag.agentic import related_knowledge
-from .timeutil import local_date_of, now_in, get_zone
+from .timeutil import local_date_of, localize_timestamps, now_in, get_zone
 
 log = logging.getLogger("ai.features")
 
@@ -162,7 +162,7 @@ async def prospect_insights(
     knowledge = await related_knowledge(rag, [
         (f"{_who(p)} proposal pricing scope requirements concerns commitments", {"prospect_id": prospect_id, "source_types": ["doc"], "k": 4}),
     ], limit=4)
-    out = await structured_call(providers, insights_prompt(C.prospect_detail(p), now_in(tz).date().isoformat(), user.currency, knowledge), InsightsOut)
+    out = await structured_call(providers, insights_prompt(localize_timestamps(C.prospect_detail(p), tz), now_in(tz).date().isoformat(), user.currency, knowledge), InsightsOut)
     backend_score = p.get("score")
     score = out.score
     if isinstance(backend_score, (int, float)):
@@ -215,7 +215,7 @@ async def daily_briefing(providers: list[Provider], backend: BackendClient, user
     knowledge = await related_knowledge(rag, [
         ("meeting call notes promised agreed next steps in the last 14 days", {"source_types": ["doc", "activity"], "k": 4}),
     ], limit=4)
-    out = await structured_call(providers, briefing_prompt(data, user.name, now, user.timezone, knowledge), BriefingOut)
+    out = await structured_call(providers, briefing_prompt(localize_timestamps(data, tz), user.name, now, user.timezone, knowledge), BriefingOut)
     task_ids = {t.get("id") for t in tasks or []}
     prospect_ids = {p.get("id") for p in prospects or []} | {f.get("prospectId") for f in follow_ups or []}
     focus: list[dict[str, Any]] = []
@@ -268,5 +268,5 @@ async def draft_email(
         # ... and the freelancer's reusable templates / proposals / case studies
         (f"{topic} {notes or ''}".strip(), {"source_types": ["doc"], "k": 2}),
     ], limit=5)
-    out = await structured_call(providers, draft_email_prompt(C.prospect_detail(p), purpose, notes, user, now_in(tz).date().isoformat(), knowledge), EmailDraft)
+    out = await structured_call(providers, draft_email_prompt(localize_timestamps(C.prospect_detail(p), tz), purpose, notes, user, now_in(tz).date().isoformat(), knowledge), EmailDraft)
     return {"subject": out.subject.strip(), "body": out.body.strip()}

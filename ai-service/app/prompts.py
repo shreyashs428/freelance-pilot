@@ -83,6 +83,7 @@ def agent_system_prompt(
         "## Session\n"
         f"- User: {user.name}\n"
         f"- Now: {now:%A %d %B %Y, %H:%M} ({user.timezone}); today is {now:%Y-%m-%d}\n"
+        "- Timestamps in tool results are already in the user's local time, written with their UTC offset (e.g. 2026-12-18T09:00+05:30)\n"
         f"- Currency: {user.currency}; default hourly rate: {rate}",
     ]
     ctx = _context_block(context, entity)

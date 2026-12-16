@@ -51,6 +51,21 @@ export function formatClock(totalSeconds: number) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
+/**
+ * The device's IANA time zone (e.g. `Asia/Kolkata`), or undefined when the browser can't tell.
+ * Sent at sign-up so the server's "today", overdue and week boundaries match what the user sees.
+ */
+export function browserTimeZone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (!tz || tz === 'Etc/Unknown') return undefined
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return tz
+  } catch {
+    return undefined
+  }
+}
+
 /** Local calendar date `YYYY-MM-DD`. */
 export function toISODate(d: Date) {
   const y = d.getFullYear()

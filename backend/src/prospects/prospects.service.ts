@@ -7,7 +7,7 @@ import { ACTIVE_STAGES, CONTACT_ACTIVITY_TYPES, PROSPECT_STAGES, STAGE_PROBABILI
 import type { OkResponse } from '../common/types';
 import { orderCase, whereContains } from '../common/utils/sql';
 import { cleanText, normalizeTags } from '../common/utils/text';
-import { localDate, safeTimezone, toIso } from '../common/utils/time';
+import { localDate, parseUserTimestamp, safeTimezone } from '../common/utils/time';
 import { FollowUp } from '../follow-ups/follow-up.entity';
 import { FollowUpsService, type FollowUpView } from '../follow-ups/follow-ups.service';
 import { Invoice } from '../invoices/invoice.entity';
@@ -482,7 +482,8 @@ export class ProspectsService {
     return this.db.write(async (m) => {
       const p = await findOwned(m, Prospect, user.id, prospectId, 'Prospect');
       const now = new Date();
-      const occurredAt = dto.occurredAt ? toIso(dto.occurredAt) : now.toISOString();
+      // A bare date means noon local time (or now, when that is today and noon is still ahead).
+      const occurredAt = dto.occurredAt ? parseUserTimestamp(dto.occurredAt, safeTimezone(user.timezone), 12 * 60, now) : now.toISOString();
       const a = m.create(Activity, { userId: user.id, prospectId: p.id, type: dto.type, content: dto.content.trim(), occurredAt });
       await m.save(a);
       // Contact activities move lastContactedAt forward (never backwards, never into the future).
