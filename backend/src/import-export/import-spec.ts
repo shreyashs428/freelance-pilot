@@ -1,5 +1,5 @@
 import { PROSPECT_SOURCES, PROSPECT_STAGES, TASK_PRIORITIES, TASK_STATUSES } from '../common/enums';
-import { isDateString } from '../common/utils/time';
+import { isDateString, localDate } from '../common/utils/time';
 
 /**
  * Column specs, header auto-mapping and value normalisation for CSV import (pure).
@@ -122,26 +122,44 @@ export function unescapeCell(v: string): string {
   return /^'[=+\-@]/.test(v) ? v.slice(1) : v;
 }
 
-/** "$18,000.50", "18.000,50 €", "1 200" → number; null when unparseable. */
+/**
+ * "$18,000.50", "18.000,50 €", "1.200.000", "1 200" → number; accounting brackets "(1,500)" are
+ * negative; null when unparseable.
+ */
 export function parseMoney(raw: string): number | null {
+  const bracketed = /^\s*\(.*\)\s*$/.test(raw);
   let s = raw.replace(/[^\d,.\-]/g, '');
   if (!s || s === '-') return null;
   const lastComma = s.lastIndexOf(',');
   const lastDot = s.lastIndexOf('.');
-  if (lastComma > -1 && lastDot > -1) {
+  if (lastComma === -1 && s.indexOf('.') !== lastDot) {
+    // "1.200.000": several dots can only be thousands separators.
+    s = /^-?\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : '';
+  } else if (lastComma > -1 && lastDot > -1) {
     // Whichever comes last is the decimal separator.
     s = lastComma > lastDot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
   } else if (lastComma > -1) {
     // "1,200" (thousands) vs "12,5" (decimal): a group of exactly three digits after the comma means thousands.
     s = /,\d{3}$/.test(s) && !/,\d{3},?\d{1,2}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   }
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
+  const n = s ? Number(s) : NaN;
+  if (!Number.isFinite(n)) return null;
+  return bracketed ? -Math.abs(n) : n;
 }
 
-/** Accepts YYYY-MM-DD, YYYY/MM/DD, DD.MM.YYYY, M/D/YYYY (D/M/YYYY when the first part > 12) and ISO timestamps. */
-export function parseDateCell(raw: string): string | null {
+const ZONED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * Accepts YYYY-MM-DD, YYYY/MM/DD, DD.MM.YYYY, M/D/YYYY (D/M/YYYY when the first part > 12) and ISO
+ * timestamps. A timestamp with a zone (`…Z`, `…+02:00`) is the day it falls on in `tz` (an export
+ * from another tool in UTC); one without a zone keeps the day as written.
+ */
+export function parseDateCell(raw: string, tz?: string): string | null {
   const s = raw.trim();
+  if (tz && ZONED_TIMESTAMP.test(s)) {
+    const at = new Date(s.replace(' ', 'T').replace(/\s+(?=[Z+-])/i, '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+    if (!Number.isNaN(at.getTime())) return localDate(at, tz);
+  }
   let y: number, mo: number, d: number;
   let m: RegExpExecArray | null;
   if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ].*)?$/.exec(s))) [y, mo, d] = [+m[1], +m[2], +m[3]];
@@ -179,7 +197,7 @@ export interface BuiltRow {
 }
 
 /** Turns one CSV row into a create payload using `mapping` (field → header). */
-export function buildRow(entity: ImportEntity, headers: string[], cells: string[], mapping: Record<string, string>): BuiltRow {
+export function buildRow(entity: ImportEntity, headers: string[], cells: string[], mapping: Record<string, string>, tz?: string): BuiltRow {
   const out: BuiltRow = { data: {}, refs: {}, errors: [], warnings: [] };
   for (const f of FIELDS[entity]) {
     const header = mapping[f.key];
@@ -201,7 +219,8 @@ export function buildRow(entity: ImportEntity, headers: string[], cells: string[
       case 'int':
       case 'percent': {
         const n = parseMoney(raw.replace('%', ''));
-        if (n === null || n < 0) out.warnings.push(`${f.label} “${raw}” is not a number; left empty`);
+        if (n === null) out.warnings.push(`${f.label} “${raw}” is not a number; left empty`);
+        else if (n < 0) out.warnings.push(`${f.label} “${raw}” is negative; left empty`);
         else if (f.kind === 'money') out.data[f.key] = Math.round(n * 100) / 100;
         // "0.4" without a % sign is a fraction (spreadsheets export percentages that way).
         else if (f.kind === 'percent') out.data[f.key] = Math.round(!raw.includes('%') && n > 0 && n < 1 ? n * 100 : n);
@@ -209,7 +228,7 @@ export function buildRow(entity: ImportEntity, headers: string[], cells: string[
         break;
       }
       case 'date': {
-        const d = parseDateCell(raw);
+        const d = parseDateCell(raw, tz);
         if (!d) out.warnings.push(`${f.label} “${raw}” is not a date; left empty`);
         else out.data[f.key] = d;
         break;

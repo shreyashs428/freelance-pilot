@@ -5,6 +5,7 @@ import { formatCurrency, formatDuration } from '@/lib/format'
 import { useUiStore } from '@/stores/ui'
 import type { ID } from '@/types'
 import { useInvoices, useUnbilled } from './hooks'
+import { sumByCurrency } from './invoice-math'
 import { InvoiceStatusBadge } from './status'
 
 /** A client's invoices and unbilled time, with a shortcut to bill them. */
@@ -13,7 +14,8 @@ export function ClientInvoicesCard({ prospectId, currency }: { prospectId: ID; c
   const unbilled = useUnbilled({ prospectId, entries: false })
   const openCreate = useUiStore((s) => s.openCreate)
   const list = invoices.data ?? []
-  const owed = list.filter((i) => i.status === 'sent' || i.status === 'overdue').reduce((s, i) => s + i.total, 0)
+  const open = list.filter((i) => i.status === 'sent' || i.status === 'overdue')
+  const owed = open.length ? sumByCurrency(open.map((i) => ({ amount: i.total, currency: i.currency })), {}) : null
   const minutes = unbilled.data?.minutes ?? 0
   if (!list.length && !minutes) return null
   return (
@@ -21,7 +23,7 @@ export function ClientInvoicesCard({ prospectId, currency }: { prospectId: ID; c
       <CardHeader
         title="Invoices"
         icon={<ReceiptText />}
-        description={owed ? `${formatCurrency(owed, currency)} outstanding` : list.length ? 'All paid up' : undefined}
+        description={owed ? `${owed} outstanding` : list.length ? 'All paid up' : undefined}
         action={
           <Button size="xs" variant="ghost" leftIcon={<Plus />} onClick={() => openCreate('invoice', { prospectId })}>
             New

@@ -118,6 +118,11 @@ export interface InvoiceSummaryView {
   paidByMonth: { month: string; value: number }[];
   unbilled: { minutes: number; amount: number; entryCount: number };
   byClient: ClientBalance[];
+  /**
+   * Sent and paid invoices issued in another currency (before a currency change). They are left out
+   * of every figure above, which are all in `currency`, instead of being added up as if they were.
+   */
+  otherCurrencies: { currency: string; outstanding: number; overdue: number; paidThisMonth: number; invoiceCount: number }[];
 }
 
 type UnbilledRow = BillableEntry & { prospectId: string | null; prospectName: string | null; entry: TimeEntry };
@@ -300,7 +305,8 @@ export class InvoicesService {
       ? await m.find(Task, { select: { id: true, title: true, projectId: true, prospectId: true }, where: { userId: user.id, id: In(taskIds) } })
       : [];
     const taskMap = new Map(tasks.map((t) => [t.id, t]));
-    const projectIds = [...new Set([...idsOf(rows, (e) => e.projectId)])];
+    // An entry without a project takes its task's project (and rate), like the timesheet does.
+    const projectIds = [...new Set([...idsOf(rows, (e) => e.projectId), ...idsOf(tasks, (t) => t.projectId)])];
     const projects = projectIds.length ? await m.find(Project, { where: { userId: user.id, id: In(projectIds) } }) : [];
     const projectMap = new Map(projects.map((p) => [p.id, p]));
     const prospectIds = [...new Set([...idsOf(projects, (p) => p.prospectId), ...idsOf(tasks, (t) => t.prospectId)])];
@@ -309,15 +315,16 @@ export class InvoicesService {
       : [];
     const prospectMap = new Map(prospects.map((p) => [p.id, p]));
     return rows.map((e) => {
-      const project = e.projectId ? projectMap.get(e.projectId) : undefined;
       const task = e.taskId ? taskMap.get(e.taskId) : undefined;
+      const projectId = e.projectId ?? task?.projectId ?? null;
+      const project = projectId ? projectMap.get(projectId) : undefined;
       const prospectId = project?.prospectId ?? task?.prospectId ?? null;
       const prospect = prospectId ? prospectMap.get(prospectId) : undefined;
       return {
         id: e.id,
         taskId: e.taskId,
         taskTitle: task?.title ?? null,
-        projectId: e.projectId,
+        projectId: project?.id ?? null,
         projectName: project?.name ?? null,
         description: e.description,
         minutes: Number(e.minutes) || 0,
@@ -574,8 +581,22 @@ export class InvoicesService {
     let draftTotal = 0;
     let draftCount = 0;
     const clients = new Map<string, ClientBalance>();
+    const currency = user.currency || 'USD';
+    const others = new Map<string, InvoiceSummaryView['otherCurrencies'][number]>();
     for (const r of rows) {
       const total = Number(r.total);
+      if ((r.currency || currency) !== currency && r.status !== 'draft') {
+        const o = others.get(r.currency) ?? { currency: r.currency, outstanding: 0, overdue: 0, paidThisMonth: 0, invoiceCount: 0 };
+        others.set(r.currency, o);
+        o.invoiceCount += 1;
+        if (r.status === 'paid') {
+          if (r.paidAt && localDate(r.paidAt, clock.tz).slice(0, 7) === clock.month) o.paidThisMonth = round2(o.paidThisMonth + total);
+        } else {
+          o.outstanding = round2(o.outstanding + total);
+          if (viewStatus(r.status, r.dueDate, clock.today) === 'overdue') o.overdue = round2(o.overdue + total);
+        }
+        continue;
+      }
       if (r.status === 'draft') {
         draftTotal += total;
         draftCount += 1;
@@ -611,7 +632,7 @@ export class InvoicesService {
     }
     const unbilled = InvoicesService.aggregate(unbilledRows);
     return {
-      currency: user.currency || 'USD',
+      currency,
       outstanding: round2(outstanding),
       outstandingCount,
       overdue: round2(overdue),
@@ -622,6 +643,7 @@ export class InvoicesService {
       paidByMonth: months.map((month) => ({ month, value: round2(paidByMonth.get(month) ?? 0) })),
       unbilled: { minutes: unbilled.minutes, amount: unbilled.amount, entryCount: unbilled.entryCount },
       byClient: [...clients.values()].sort((a, b) => b.overdue - a.overdue || b.outstanding - a.outstanding || a.oldestDueDate.localeCompare(b.oldestDueDate)),
+      otherCurrencies: [...others.values()].sort((a, b) => a.currency.localeCompare(b.currency)),
     };
   }
 }

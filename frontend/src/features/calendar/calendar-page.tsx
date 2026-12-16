@@ -18,7 +18,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Page, PageHeader } from '@/components/page'
 import { Button, Skeleton, Tabs } from '@/components/ui'
 import { useCreateTask } from '@/features/tasks/hooks'
-import { formatCurrency, formatDayHeading, toISODate } from '@/lib/format'
+import { formatCurrency, formatDayHeading } from '@/lib/format'
+import { useToday } from '@/hooks/use-today'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -199,7 +200,7 @@ function DayPanel({ date, items, onOpen, onClose }: { date: ISODate; items: Cale
 
 export default function CalendarPage() {
   const [params, setParams] = useSearchParams()
-  const [todayLocal] = useState(() => toISODate(new Date()))
+  const todayLocal = useToday()
   const mode: CalendarMode = params.get('view') === 'week' ? 'week' : 'month'
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(params.get('date') ?? '') ? (params.get('date') as ISODate) : todayLocal
   const hideParam = params.get('hide') ?? ''

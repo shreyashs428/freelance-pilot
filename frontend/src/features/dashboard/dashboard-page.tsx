@@ -22,6 +22,7 @@ import type { DashboardData, Task } from '@/types'
 import { BriefingCard } from './briefing-card'
 import { GettingStartedCard } from './getting-started-card'
 import { IncomeGoalCard } from './income-goal-card'
+import { formatWinRate } from './win-rate'
 import { NextActionsCard } from './next-actions-card'
 import { PipelineChart, RevenueChart, TimeChart } from './charts'
 import { StatCard } from './stat-card'
@@ -57,11 +58,11 @@ function Stats({ d, currency }: { d: DashboardData; currency: string }) {
       <StaggerItem>
         <StatCard
           label="Win rate"
-          value={d.prospects.winRate}
-          format={(v) => `${Math.round(v)}%`}
+          value={d.prospects.winRate ?? 0}
+          format={(v) => formatWinRate(d.prospects.winRate, v)}
           icon={<Trophy />}
           tone="success"
-          hint={`${d.prospects.won} won · ${d.prospects.lost} lost`}
+          hint={d.prospects.winRate === null ? 'no deals closed yet' : `${d.prospects.won} won · ${d.prospects.lost} lost`}
         />
       </StaggerItem>
       <StaggerItem>

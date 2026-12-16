@@ -56,7 +56,7 @@ export class NextActionsService {
         currency: user.currency,
         invoices: invoiceRows
           .filter((i) => i.status === 'overdue' || i.status === 'draft')
-          .map((i) => ({ id: i.id, number: i.number, status: i.status, clientName: i.clientCompany || i.clientName, amountDue: i.amountDue, total: i.total, daysOverdue: i.daysOverdue, createdAt: i.createdAt })),
+          .map((i) => ({ id: i.id, number: i.number, status: i.status, clientName: i.clientCompany || i.clientName, amountDue: i.amountDue, total: i.total, daysOverdue: i.daysOverdue, createdAt: i.createdAt, currency: i.currency })),
         followUps: followUps.map((f) => ({ id: f.id, prospectId: f.prospectId, prospectName: prospectName.get(f.prospectId) ?? 'a prospect', title: f.title, dueAt: f.dueAt })),
         tasks: tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, dueDate: t.dueDate, projectName: t.projectId ? (projectName.get(t.projectId) ?? null) : null })),
         prospects: prospects.map((p) => ({

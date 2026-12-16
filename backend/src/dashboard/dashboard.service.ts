@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { IsNull } from 'typeorm';
+import { In, IsNull } from 'typeorm';
 import { DbService } from '../common/database/db.service';
 import { ACTIVE_STAGES, PROSPECT_STAGES, type ProspectStage } from '../common/enums';
 import { round2 } from '../common/utils/text';
@@ -28,7 +28,8 @@ export interface DashboardView {
     lost: number;
     pipelineValue: number;
     weightedValue: number;
-    winRate: number;
+    /** Percent of closed deals that were won; null until a deal has been won or lost. */
+    winRate: number | null;
     byStage: { stage: ProspectStage; count: number; value: number }[];
   };
   followUps: { dueToday: number; overdue: number; upcoming: FollowUpView[] };
@@ -82,7 +83,7 @@ export class DashboardService {
         .getMany(),
       m.find(Project, { select: { id: true, hourlyRate: true }, where: { userId } }),
       m.find(Activity, { where: { userId }, order: { occurredAt: 'DESC', createdAt: 'DESC' }, take: 8 }),
-      user.monthlyIncomeGoal ? m.find(Invoice, { select: { id: true, total: true, dueDate: true }, where: { userId, status: 'sent' } }) : Promise.resolve([]),
+      user.monthlyIncomeGoal ? m.find(Invoice, { select: { id: true, total: true, dueDate: true }, where: { userId, status: 'sent', currency: user.currency || 'USD' } }) : Promise.resolve([]),
     ]);
 
     // ---- tasks
@@ -119,6 +120,11 @@ export class DashboardService {
 
     // ---- time
     const rate = new Map(projects.filter((p) => p.hourlyRate !== null).map((p) => [p.id, Number(p.hourlyRate)]));
+    // An entry without a project is billed at its task's project rate (as on invoices and timesheets).
+    const orphanTaskIds = [...new Set(entries.filter((e) => !e.projectId && e.taskId).map((e) => e.taskId as string))];
+    const taskProject = new Map(
+      (orphanTaskIds.length ? await m.find(Task, { select: { id: true, projectId: true }, where: { userId, id: In(orphanTaskIds) } }) : []).map((t) => [t.id, t.projectId]),
+    );
     let minutesThisWeek = 0;
     let billableMinutes = 0;
     let earnings = 0;
@@ -131,7 +137,8 @@ export class DashboardService {
         minutesThisWeek += minutes;
         if (e.billable) {
           billableMinutes += minutes;
-          earnings += (minutes / 60) * ((e.projectId ? rate.get(e.projectId) : undefined) ?? (Number(user.hourlyRate) || 0));
+          const projectId = e.projectId ?? (e.taskId ? taskProject.get(e.taskId) : null);
+          earnings += (minutes / 60) * ((projectId ? rate.get(projectId) : undefined) ?? (Number(user.hourlyRate) || 0));
         }
       }
     }
@@ -158,7 +165,7 @@ export class DashboardService {
         lost: lost.length,
         pipelineValue: round2(active.reduce((n, p) => n + Number(p.value), 0)),
         weightedValue: Math.round(active.reduce((n, p) => n + (Number(p.value) * Number(p.probability)) / 100, 0)),
-        winRate: closed ? Math.round((won.length / closed) * 100) : 0,
+        winRate: closed ? Math.round((won.length / closed) * 100) : null,
         byStage: PROSPECT_STAGES.map((stage) => {
           const rows = prospects.filter((p) => p.stage === stage);
           return { stage, count: rows.length, value: round2(rows.reduce((n, p) => n + Number(p.value), 0)) };

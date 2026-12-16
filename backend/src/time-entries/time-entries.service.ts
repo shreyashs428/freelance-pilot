@@ -145,7 +145,9 @@ export class TimeEntriesService {
       if (dto.startedAt !== undefined) e.startedAt = parseUserTimestamp(dto.startedAt, safeTimezone(user.timezone));
       if (dto.endedAt !== undefined) e.endedAt = parseUserTimestamp(dto.endedAt, safeTimezone(user.timezone));
       if (e.endedAt) {
-        TimeEntriesService.checkRange(e.startedAt, e.endedAt);
+        // Only a change of times is checked: a forgotten timer stopped after more than 24 hours must
+        // still be renameable or made non-billable (and its times can then be corrected).
+        if (dto.startedAt !== undefined || dto.endedAt !== undefined) TimeEntriesService.checkRange(e.startedAt, e.endedAt);
         e.minutes = minutesBetween(e.startedAt, e.endedAt);
       } else if (new Date(e.startedAt).getTime() > Date.now()) {
         throw new BadRequestException('A running timer cannot start in the future');

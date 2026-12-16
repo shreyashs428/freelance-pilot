@@ -1,4 +1,4 @@
-import { describeRecurrence, nextAfter, nextOccurrence, normalizeRecurrence } from './recurrence';
+import { describeRecurrence, nextAfter, nextOccurrence, normalizeRecurrence, pinRecurrence } from './recurrence';
 
 describe('recurrence rules', () => {
   it('normalises input with sensible defaults', () => {
@@ -50,4 +50,15 @@ describe('recurrence rules', () => {
     expect(describeRecurrence(normalizeRecurrence({ freq: 'weekly', interval: 2, weekdays: [4, 1] }, null))).toBe('Every 2 weeks on Mon, Thu');
     expect(describeRecurrence(normalizeRecurrence({ freq: 'monthly', until: '2027-06-30' }, '2026-12-01'))).toBe('Monthly on day 1 until 2027-06-30');
   });
+
+  it('pins a monthly rule without a day to its first anchor so short months do not shift it (round 8)', () => {
+    const loose = normalizeRecurrence({ freq: 'monthly' }, null);
+    // Unpinned, the series slides: Jan 31 → Feb 28 → Mar 28.
+    expect(nextAfter(loose, nextAfter(loose, '2027-01-31'))).toBe('2027-03-28');
+    const pinned = pinRecurrence(loose, '2027-01-31');
+    expect(pinned.monthDay).toBe(31);
+    expect(nextAfter(pinned, nextAfter(pinned, '2027-01-31'))).toBe('2027-03-31');
+    expect(pinRecurrence(normalizeRecurrence({ freq: 'weekly' }, null), '2027-01-31').weekdays).toEqual([]);
+  });
 });
+

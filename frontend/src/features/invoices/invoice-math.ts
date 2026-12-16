@@ -1,3 +1,4 @@
+import { formatCurrency } from '@/lib/format'
 import type { InvoiceStatus, InvoiceViewStatus } from '@/types'
 
 /** Round to cents exactly like the backend: half away from zero, without float artefacts. */
@@ -82,4 +83,18 @@ export function previewTimeLines(entries: PreviewEntry[]): PreviewLine[] {
     lines.set(key, line)
   }
   return [...lines.values()]
+}
+
+/**
+ * Sum of invoice amounts that never adds two currencies together: "$1,200.00", or
+ * "€300.00 + $1,200.00" when the list mixes currencies (invoices keep the currency they were issued in).
+ */
+export function sumByCurrency(items: { amount: number; currency: string }[], opts: { cents?: boolean } = { cents: true }): string {
+  const sums = new Map<string, number>()
+  for (const i of items) sums.set(i.currency, round2((sums.get(i.currency) ?? 0) + (Number(i.amount) || 0)))
+  if (!sums.size) return formatCurrency(0, 'USD', opts)
+  return [...sums.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([currency, amount]) => formatCurrency(amount, currency, opts))
+    .join(' + ')
 }

@@ -31,6 +31,11 @@ export function normalizeRecurrence(input: RecurrenceInput, anchor: ISODate | nu
   return { freq: input.freq, interval, weekdays, monthDay, until: isDate(input.until) ? input.until : null }
 }
 
+/** Fills in what the rule left to its anchor (a monthly rule's day of the month) so a series keeps it. */
+export function pinRecurrence(rule: TaskRecurrence, anchor: ISODate): TaskRecurrence {
+  return rule.freq === 'monthly' && !rule.monthDay && isDate(anchor) ? { ...rule, monthDay: parts(anchor)[2] } : rule
+}
+
 function addMonthsClamped(date: ISODate, months: number, monthDay: number): ISODate {
   const [y, m] = parts(date)
   const index = y * 12 + (m - 1) + months

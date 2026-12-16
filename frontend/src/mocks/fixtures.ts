@@ -51,7 +51,7 @@ export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskC
   expectedCloseDate?: string | null
   stageChangedAt?: string
 }
-export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes'>
+export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes' | 'billableMinutes'>
 export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes' | 'invoiceNumber'> & { invoiceItemId?: string | null }
 export type InvoiceRow = Omit<Invoice, 'status' | 'projectName' | 'amountDue' | 'daysOverdue' | 'itemCount' | 'billedMinutes'> & { status: InvoiceStatus; items: InvoiceItem[] }
 export type FollowUpRow = Omit<FollowUp, 'prospectName'>

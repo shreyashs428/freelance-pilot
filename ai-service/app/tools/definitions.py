@@ -90,11 +90,18 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word if n == 1 else (plural or word + 's')}"
 
 
-def _money(ctx: ToolContext, value: Any) -> str:
+def _money(ctx: ToolContext, value: Any, currency: str | None = None) -> str:
+    """ "1,250 EUR", "1,234.50 USD", "0.40 EUR": cents only when there are some (never rounded away).
+
+    `currency` is the record's own (an invoice keeps the currency it was issued in); the user's
+    profile currency otherwise.
+    """
     try:
-        return f"{float(value):,.0f} {ctx.user.currency}"
+        amount = round(float(value), 2)
     except (TypeError, ValueError):
         return str(value)
+    text = f"{amount:,.0f}" if amount == int(amount) else f"{amount:,.2f}"
+    return f"{text} {currency or ctx.user.currency}"
 
 
 # =============================================================================
@@ -677,8 +684,14 @@ async def list_invoices(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     items = await ctx.backend.get("/invoices", **_fields(args, "status", "prospectId", "projectId", "q")) or []
     if not items:
         return ToolOutcome(True, "No invoices matched", data={"count": 0, "items": []}, model={"count": 0, "items": []})
-    due = sum(float(v.get("amountDue") or 0) for v in items if v.get("status") in ("sent", "overdue"))
-    summary = f"Found {_plural(len(items), 'invoice')}" + (f" ({_money(ctx, due)} outstanding)" if due else "")
+    # Never add up invoices issued in different currencies.
+    due: dict[str, float] = {}
+    for v in items:
+        if v.get("status") in ("sent", "overdue") and float(v.get("amountDue") or 0):
+            cur = str(v.get("currency") or ctx.user.currency)
+            due[cur] = due.get(cur, 0.0) + float(v.get("amountDue") or 0)
+    owed = " + ".join(_money(ctx, amount, cur) for cur, amount in sorted(due.items(), key=lambda kv: -kv[1]))
+    summary = f"Found {_plural(len(items), 'invoice')}" + (f" ({owed} outstanding)" if owed else "")
     return ToolOutcome(True, summary, data={"count": len(items), "items": [C.ui_invoice(v) for v in items[:8]]}, model=C.capped(items, C.invoice))
 
 
@@ -694,9 +707,10 @@ async def get_receivables(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome
     open_invoices = open_invoices or []
     outstanding = float(summary.get("outstanding") or 0)
     if outstanding:
-        text = f"{_money(ctx, outstanding)} outstanding across {_plural(int(summary.get('outstandingCount') or 0), 'invoice')}"
+        cur = summary.get("currency")
+        text = f"{_money(ctx, outstanding, cur)} outstanding across {_plural(int(summary.get('outstandingCount') or 0), 'invoice')}"
         if summary.get("overdue"):
-            text += f" ({_money(ctx, summary['overdue'])} overdue)"
+            text += f" ({_money(ctx, summary['overdue'], cur)} overdue)"
     else:
         text = "Nobody owes you money right now"
     unbilled = summary.get("unbilled") or {}
@@ -739,7 +753,7 @@ async def create_invoice(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
         return ToolOutcome(False, "To bill unbilled time, pass the projectId or prospectId of the client.")
     v = await ctx.backend.post("/invoices", body)
     hours = int(v.get("billedMinutes") or 0) / 60
-    s = f"Drafted invoice {v.get('number')} for {_q(_client_of(v))}: {_money(ctx, v.get('total', 0))}"
+    s = f"Drafted invoice {v.get('number')} for {_q(_client_of(v))}: {_money(ctx, v.get('total', 0), v.get('currency'))}"
     s += f" ({_plural(len(v.get('items') or []), 'line')}" + (f", {hours:.1f}h of time" if hours else "") + f"), due {v.get('dueDate')}"
     return ToolOutcome(True, s, data=C.ui_invoice(v), model=C.invoice_detail(v))
 
@@ -766,7 +780,7 @@ async def update_invoice_status(ctx: ToolContext, args: dict[str, Any]) -> ToolO
 
 async def _invoice_label(ctx: ToolContext, invoice_id: str) -> tuple[str, str]:
     v = await ctx.backend.get(f"/invoices/{invoice_id}")
-    return f"{v.get('number')} for {_q(_client_of(v))} ({_money(ctx, v.get('total', 0))})", str(v.get("status"))
+    return f"{v.get('number')} for {_q(_client_of(v))} ({_money(ctx, v.get('total', 0), v.get('currency'))})", str(v.get("status"))
 
 
 async def confirm_delete_invoice(ctx: ToolContext, args: dict[str, Any]) -> str:

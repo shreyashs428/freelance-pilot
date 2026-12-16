@@ -238,3 +238,47 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 391 passed (was 387), new `test_dates_round7.py` (timestamp localisation, the agent's tool result for a Kolkata user, `log_activity` errors, paid today before noon). Evals unchanged (62 scenarios, recall 100%).
 - Frontend: 182 passed (34 files; was 178): sign-up sends the device zone (and none for `Etc/Unknown`), overnight manual time ranges.
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 45 warnings as before) clean; smoke run of backend + AI service with the demo user: dashboard, notifications, calendar, analytics, export and timesheet 200; a Kolkata follow-up at "2026-12-18T14:30" stored as 09:00Z; `2026-W51-3` `400`; a Santiago follow-up rescheduled into the DST gap answered `2026-09-06 01:30`; registering with `Asia/Kolkata` kept it; knowledge search through the AI service 200.
+
+## Round 8: Bug fixes 3/10 – money, numbers and dates
+
+### Found
+- Backend `GET /invoices/summary` and the dashboard income goal added every invoice into one number in the profile currency, so after switching from USD to EUR the receivables card showed "4,550 EUR" for USD invoices (and mixed amounts once both existed); draft invoices kept the old currency, so a new invoice built from them went out in USD.
+- Backend/frontend: project "Earned" and budget progress used all tracked minutes, so non-billable time counted as income and burned budget.
+- Frontend time page: "Earnings" multiplied all billable time by the profile rate and ignored project rates (the timesheet and invoices used them).
+- Backend `GET /dashboard`: win rate was `0%` when no deal had been won or lost yet, which reads as "every deal lost".
+- Backend `PATCH /time-entries/:id`: a forgotten timer longer than 24 hours could not be renamed, re-assigned or marked non-billable (every edit re-ran the range check and answered `400`).
+- Backend: time on a task that belongs to a project, logged without a `projectId`, was billed at the default rate on invoices, unbilled time and dashboard earnings, while the timesheet used the project rate; invoice lines named no project.
+- Backend CSV import: "1.200.000" (dot thousands) was refused as unreadable and accounting negatives "(500)" were imported as +500; "-500" failed the row.
+- AI service: the agent rounded money to whole units and used the profile currency ("1,235 EUR" for an invoice of 1,234.50 USD, "0 USD" for 0.40), and `list_invoices` added USD and EUR together.
+- Backend next actions printed "1,234.5 USD" and notifications "$0" for small balances, both in the profile currency instead of the invoice's.
+- AI service proposals: hours rounded to 0.1 skewed the implied rate (false "below your rate" warnings), and European amounts ("1.234,50 €") were read as 1.23450.
+- Leftover dates: `GET /tasks?due=week` was a rolling 7 days (Wednesday → next Tuesday) instead of the rest of this week; the web app's "Due this week" followed it.
+- Leftover dates: the follow-ups page listed items due earlier today under "Today" rather than "Overdue".
+- Leftover dates: the calendar's "today", the recurrence picker's preview and the time page's week stayed on yesterday after midnight until the page was reloaded.
+- Leftover dates: "Next week" on a follow-up due at 00:00 moved it to 09:00 (`getHours() || 9`).
+- Leftover dates: CSV import of UTC timestamps ("2026-12-15T23:30:00Z") took the UTC day instead of the user's local day.
+- Leftover dates: a monthly recurring task without a due date drifted (31st → 28th after February, then the 28th for ever) because the rule had no fixed day of month.
+
+### Fixed
+- `PATCH /auth/me` moves drafts to the new currency; the invoice summary counts only invoices in the summary currency and lists the rest per currency in a new `otherCurrencies` array (shown under the cards); income goal filtered by currency; frontend list footer and client card total per currency (`sumByCurrency`).
+- New `Project.billableMinutes` (SQL sum of billable time plus running billable timers); project card/detail earnings and budget use it.
+- New `billableEarnings()` on the time page uses each entry's project rate ("Earnings (at project rates)" when rates differ).
+- `winRate` is `number | null`; the dashboard shows "–" with "no deals closed yet".
+- Time-entry update checks the range only when `startedAt`/`endedAt` changes.
+- Invoices (`describe`), unbilled time and dashboard earnings resolve the project through the entry's task when the entry has none.
+- `parseMoney` handles dot thousands and accounting brackets; negative amounts are left empty with a warning; `parseDateCell` converts zoned timestamps to the user's local day (`safeTimezone(user.timezone)`).
+- Agent `_money` keeps cents and takes the invoice's currency; `list_invoices` totals per currency; proposals parse European/US amounts and keep hours to 2 decimals.
+- Next actions and notifications print cents when present and use the invoice currency.
+- `due=week` = today through Sunday (backend and mock API).
+- Follow-ups grouping: anything due before now is overdue, oldest first.
+- New `useToday()` hook (rolls over at local midnight, re-checks on focus/visibility) used by the calendar, recurrence picker and time page.
+- `nextWeekDate` keeps the original time, midnight included.
+- New `pinRecurrence()` (backend and frontend): completing a monthly task whose rule has no `monthDay` pins it to the anchor's day.
+- Contract: `Project.billableMinutes`, nullable `winRate`, `otherCurrencies`, and a Round 8 section.
+
+### Tests
+- Backend unit: 134 passed (22 suites; was 129): CSV money formats and zoned dates, next-action and notification amounts, `pinRecurrence`.
+- Backend e2e: 169 passed (18 suites; was 161), new `money.e2e-spec.ts` (currency separation and drafts following a currency change, project `billableMinutes`, `winRate` null, editing a >24 h timer, task-project rate on unbilled/timesheet/invoice, `due=week` to Sunday, monthly pin, CSV import of a UTC timestamp, dot thousands and a bracket negative). All eight fail on the previous commit. `dashboard-search.e2e-spec.ts` now expects `winRate` null with no closed deals (intended change).
+- AI service: 395 passed (was 391), new `test_money_round8.py` (cents and invoice currency in agent answers, per-currency `list_invoices`, European amounts and hour precision in proposals).
+- Frontend: 191 passed (36 files; was 182): new `money.test.tsx` (billable project earnings, time-page project rates, win rate, per-currency totals, other-currency note), `use-today.test.tsx` (midnight rollover), recurrence pin, earlier-today follow-ups overdue, midnight "Next week".
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings; was 45) clean; smoke run of backend + AI service with the demo user: dashboard win rate 75, summary USD 4,550 outstanding with `otherCurrencies` empty; after switching to EUR the draft moved to EUR, headline outstanding 0 EUR and the USD invoices listed under `otherCurrencies`; projects report `billableMinutes`; `due=week` ended on Sunday 2026-12-20; CSV preview read "1.200.000" as 1,200,000 and left "(500)" empty with a warning; AI service health 200 (AI disabled without keys, as expected).

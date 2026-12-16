@@ -7,6 +7,7 @@ import { RagSyncService } from '../ai/rag-sync.service';
 import { SeedService } from '../database/seed.service';
 import { DEMO_EMAIL } from '../database/seed/demo-data';
 import { cleanText } from '../common/utils/text';
+import { Invoice } from '../invoices/invoice.entity';
 import { User } from '../users/user.entity';
 import { normalizeEmail, UsersService, type UserView } from '../users/users.service';
 import { LoginDto, RegisterDto, UpdateMeDto } from './auth.dto';
@@ -69,7 +70,12 @@ export class AuthService {
       const u = await m.findOneOrFail(User, { where: { id: user.id } });
       if (dto.name !== undefined) u.name = dto.name.trim();
       if (dto.hourlyRate !== undefined) u.hourlyRate = dto.hourlyRate;
-      if (dto.currency !== undefined) u.currency = dto.currency;
+      if (dto.currency !== undefined && dto.currency !== u.currency) {
+        u.currency = dto.currency;
+        // Drafts have not been sent to anyone yet: they follow the profile's currency. Sent and paid
+        // invoices keep the currency they were issued in.
+        await m.update(Invoice, { userId: u.id, status: 'draft' }, { currency: dto.currency });
+      }
       if (dto.timezone !== undefined) u.timezone = dto.timezone;
       if (dto.businessName !== undefined) u.businessName = cleanText(dto.businessName);
       if (dto.businessAddress !== undefined) u.businessAddress = cleanText(dto.businessAddress);

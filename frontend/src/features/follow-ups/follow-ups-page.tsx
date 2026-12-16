@@ -19,14 +19,19 @@ const GROUPS: { key: GroupKey; title: string; icon: typeof AlertCircle; tone: st
   { key: 'done', title: 'Done', icon: CheckCircle2, tone: 'text-emerald-500' },
 ]
 
+/**
+ * Overdue = its time has passed (earlier today included, as on the dashboard and in notifications);
+ * Today = still ahead today; Upcoming = later days. Pending groups run soonest first.
+ */
 export function groupFollowUps(list: FollowUp[], now = new Date()): Record<GroupKey, FollowUp[]> {
   const out: Record<GroupKey, FollowUp[]> = { overdue: [], today: [], upcoming: [], done: [] }
   for (const f of list) {
     if (f.done) out.done.push(f)
-    else if (new Date(f.dueAt).getTime() < now.getTime() && dayDiff(new Date(f.dueAt), now) < 0) out.overdue.push(f)
+    else if (new Date(f.dueAt).getTime() < now.getTime()) out.overdue.push(f)
     else if (dayDiff(new Date(f.dueAt), now) === 0) out.today.push(f)
     else out.upcoming.push(f)
   }
+  for (const key of ['overdue', 'today', 'upcoming'] as const) out[key].sort((a, b) => a.dueAt.localeCompare(b.dueAt))
   out.done.sort((a, b) => (b.completedAt ?? b.dueAt).localeCompare(a.completedAt ?? a.dueAt))
   return out
 }

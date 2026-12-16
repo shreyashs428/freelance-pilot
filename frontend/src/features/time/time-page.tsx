@@ -9,10 +9,12 @@ import { Badge, Button, buttonClasses, Card, CardBody, CardHeader, Dialog, Empty
 import { useProjects } from '@/features/projects/hooks'
 import { useTasks } from '@/features/tasks/hooks'
 import { useNow } from '@/hooks/use-now'
-import { addDays, formatClock, formatCurrency, formatDayHeading, formatDuration, formatShortDate, formatTime, startOfWeek, toISODate } from '@/lib/format'
+import { addDays, formatClock, formatCurrency, formatDayHeading, formatDuration, formatShortDate, formatTime, parseISODate, startOfWeek, toISODate } from '@/lib/format'
+import { useToday } from '@/hooks/use-today'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import type { TimeEntry } from '@/types'
+import { billableEarnings } from './earnings'
 import { manualRange } from './manual-range'
 import { useCreateTimeEntry, useDeleteTimeEntry, useRunningTimer, useStartTimer, useStopTimer, useTimeEntries, useUpdateTimeEntry } from './hooks'
 
@@ -260,7 +262,8 @@ export default function TimePage() {
   const user = useAuthStore((s) => s.user)
   const currency = user?.currency ?? 'USD'
   const rate = user?.hourlyRate ?? 0
-  const weekStart = useMemo(() => addDays(startOfWeek(new Date()), weekOffset * 7), [weekOffset])
+  const today = useToday()
+  const weekStart = useMemo(() => addDays(startOfWeek(parseISODate(today)), weekOffset * 7), [today, weekOffset])
   const from = toISODate(weekStart)
   const to = toISODate(addDays(weekStart, 6))
   const entries = useTimeEntries({ from, to })
@@ -271,9 +274,9 @@ export default function TimePage() {
       Array.from({ length: 7 }, (_, i) => {
         const d = toISODate(addDays(weekStart, i))
         const minutes = list.filter((e) => toISODate(new Date(e.startedAt)) === d).reduce((s, e) => s + e.minutes, 0)
-        return { date: d, label: addDays(weekStart, i).toLocaleDateString(undefined, { weekday: 'short' }), hours: +(minutes / 60).toFixed(2), isToday: d === toISODate(new Date()) }
+        return { date: d, label: addDays(weekStart, i).toLocaleDateString(undefined, { weekday: 'short' }), hours: +(minutes / 60).toFixed(2), isToday: d === today }
       }),
-    [list, weekStart],
+    [list, weekStart, today],
   )
   const grouped = useMemo(() => {
     const m = new Map<string, TimeEntry[]>()
@@ -286,6 +289,8 @@ export default function TimePage() {
   const total = list.reduce((s, e) => s + e.minutes, 0)
   const billable = list.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0)
   const uninvoiced = list.filter((e) => e.billable && e.endedAt && !e.invoiceId).reduce((s, e) => s + e.minutes, 0)
+  const projectList = useProjects().data
+  const earnings = useMemo(() => billableEarnings(list, projectList ?? [], rate), [list, projectList, rate])
 
   return (
     <Page title="Time">
@@ -354,7 +359,7 @@ export default function TimePage() {
               {[
                 { icon: Clock, label: 'Total tracked', value: formatDuration(total) },
                 { icon: Zap, label: 'Billable', value: `${formatDuration(billable)} · ${total ? Math.round((billable / total) * 100) : 0}%` },
-                { icon: DollarSign, label: `Earnings @ ${formatCurrency(rate, currency)}/h`, value: formatCurrency((billable / 60) * rate, currency) },
+                { icon: DollarSign, label: earnings.rate === null ? 'Earnings (at project rates)' : `Earnings @ ${formatCurrency(earnings.rate, currency)}/h`, value: formatCurrency(earnings.amount, currency) },
                 { icon: ReceiptText, label: 'Billable, not yet invoiced', value: formatDuration(uninvoiced), to: '/invoices' },
               ].map(({ icon: Icon, label, value, to }) => (
                 <div key={label} className="flex items-center gap-3">

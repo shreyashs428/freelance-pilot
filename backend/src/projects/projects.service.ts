@@ -36,6 +36,8 @@ export interface ProjectView {
   taskCount: number;
   doneTaskCount: number;
   trackedMinutes: number;
+  /** The billable part of `trackedMinutes`: what earnings and budget use are based on. */
+  billableMinutes: number;
 }
 
 export const PROJECT_COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6'];
@@ -74,15 +76,21 @@ export class ProjectsService {
         .createQueryBuilder(TimeEntry, 'e')
         .select('e.projectId', 'projectId')
         .addSelect('SUM(e.minutes)', 'minutes')
+        .addSelect('SUM(CASE WHEN e.billable = 1 THEN e.minutes ELSE 0 END)', 'billable')
         .where('e.userId = :userId AND e.projectId IN (:...ids) AND e.endedAt IS NOT NULL', { userId, ids })
         .groupBy('e.projectId')
-        .getRawMany<{ projectId: string; minutes: number }>(),
+        .getRawMany<{ projectId: string; minutes: number; billable: number }>(),
       manager.find(TimeEntry, { where: { userId, projectId: In(ids), endedAt: IsNull() } }),
     ]);
     const prospectName = new Map(prospects.map((p) => [p.id, p.name]));
     const countMap = new Map(counts.map((c) => [c.projectId, c]));
     const tracked = new Map<string, number>(finished.map((f) => [f.projectId, Number(f.minutes) || 0]));
-    for (const e of running) if (e.projectId) tracked.set(e.projectId, (tracked.get(e.projectId) ?? 0) + entryMinutes(e));
+    const billable = new Map<string, number>(finished.map((f) => [f.projectId, Number(f.billable) || 0]));
+    for (const e of running) {
+      if (!e.projectId) continue;
+      tracked.set(e.projectId, (tracked.get(e.projectId) ?? 0) + entryMinutes(e));
+      if (e.billable) billable.set(e.projectId, (billable.get(e.projectId) ?? 0) + entryMinutes(e));
+    }
     return rows.map((p) => ({
       id: p.id,
       name: p.name,
@@ -100,6 +108,7 @@ export class ProjectsService {
       taskCount: Number(countMap.get(p.id)?.total ?? 0),
       doneTaskCount: Number(countMap.get(p.id)?.done ?? 0),
       trackedMinutes: tracked.get(p.id) ?? 0,
+      billableMinutes: billable.get(p.id) ?? 0,
     }));
   }
 

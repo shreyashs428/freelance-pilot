@@ -45,7 +45,7 @@ export interface NextActionInput {
   today: string; // YYYY-MM-DD in the user's timezone
   nowIso: string;
   currency: string;
-  invoices: { id: string; number: string; status: string; clientName: string; amountDue: number; total: number; daysOverdue: number; createdAt: string }[];
+  invoices: { id: string; number: string; status: string; clientName: string; amountDue: number; total: number; daysOverdue: number; createdAt: string; /** Defaults to the user's currency. */ currency?: string }[];
   followUps: { id: string; prospectId: string; prospectName: string; title: string; dueAt: string }[];
   tasks: { id: string; title: string; status: string; priority: string; dueDate: string | null; projectName: string | null }[];
   prospects: { id: string; name: string; company: string | null; stage: string; value: number; lastContactedAt: string | null; createdAt: string; updatedAt: string; hasPendingFollowUp: boolean; expectedCloseDate?: string | null }[];
@@ -76,9 +76,11 @@ function dateDiff(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
+/** "2,400 USD", "1,234.50 USD": whole amounts without decimals, otherwise always two. */
 function money(n: number, currency: string): string {
   const rounded = Math.round(n * 100) / 100;
-  return `${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
+  const digits = Number.isInteger(rounded) ? 0 : 2;
+  return `${rounded.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${currency}`;
 }
 
 function hours(minutes: number): string {
@@ -128,7 +130,7 @@ export function computeNextActions(input: NextActionInput, limit = 8): NextActio
         kind: 'chase_invoice',
         score,
         title: `Chase ${inv.number} from ${inv.clientName}`,
-        reason: `${money(inv.amountDue, currency)} is ${plural(inv.daysOverdue, 'day')} overdue.`,
+        reason: `${money(inv.amountDue, inv.currency ?? currency)} is ${plural(inv.daysOverdue, 'day')} overdue.`,
         entity: { type: 'invoice', id: inv.id, name: inv.number },
         href: `/invoices/${inv.id}`,
         prompt: `Draft a friendly payment reminder for invoice ${inv.number} (${inv.clientName}), which is ${plural(inv.daysOverdue, 'day')} overdue.`,
@@ -141,7 +143,7 @@ export function computeNextActions(input: NextActionInput, limit = 8): NextActio
           kind: 'send_draft_invoice',
           score: clamp(48 + Math.min(15, age), 0, 75),
           title: `Send draft ${inv.number} to ${inv.clientName}`,
-          reason: `${money(inv.total, currency)} has been sitting in drafts for ${plural(age, 'day')}.`,
+          reason: `${money(inv.total, inv.currency ?? currency)} has been sitting in drafts for ${plural(age, 'day')}.`,
           entity: { type: 'invoice', id: inv.id, name: inv.number },
           href: `/invoices/${inv.id}`,
           prompt: `Review draft invoice ${inv.number} for ${inv.clientName} and tell me if it's ready to send.`,

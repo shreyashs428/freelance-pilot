@@ -73,7 +73,7 @@ Project {
   budget: number|null, hourlyRate: number|null, color: string /* hex */, startDate: string|null, dueDate: string|null,
   createdAt, updatedAt,
   // computed:
-  taskCount: number, doneTaskCount: number, trackedMinutes: number
+  taskCount: number, doneTaskCount: number, trackedMinutes: number, billableMinutes: number /* billable tracked time; earnings and budget use this */
 }
 
 TimeEntry { id, description: string|null, taskId: string|null, taskTitle: string|null, projectId: string|null, projectName: string|null,
@@ -140,7 +140,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 ```ts
 {
   tasks: { total, open, dueToday, overdue, completedThisWeek },
-  prospects: { total, active, won, lost, pipelineValue, weightedValue, winRate /* 0-100 */,
+  prospects: { total, active, won, lost, pipelineValue, weightedValue, winRate: number|null /* 0-100; null when no deal has closed */,
                byStage: { stage: ProspectStage, count: number, value: number }[] },
   followUps: { dueToday, overdue, upcoming: FollowUp[] /* next 5 pending */ },
   time: { minutesThisWeek, billableMinutesThisWeek, earningsThisWeek, byDay: { date: string, minutes: number }[] /* last 7 days */ },
@@ -291,7 +291,8 @@ UnbilledView { minutes, amount, entryCount,
 InvoiceSummary { currency, outstanding, outstandingCount, overdue, overdueCount, draftTotal, draftCount, paidThisMonth,
   paidByMonth: { month: 'YYYY-MM', value }[] /* last 6 months */,
   unbilled: { minutes, amount, entryCount },
-  byClient: { key, clientName, clientCompany, prospectId, outstanding, overdue, invoiceCount, oldestDueDate, maxDaysOverdue }[] /* most overdue first */ }
+  byClient: { key, clientName, clientCompany, prospectId, outstanding, overdue, invoiceCount, oldestDueDate, maxDaysOverdue }[] /* most overdue first */,
+  otherCurrencies: { currency, outstanding, overdue, paidThisMonth, invoiceCount }[] /* sent/paid invoices in a currency other than `currency`; kept out of the headline figures */ }
 ```
 
 Unbilled time = billable, finished entries with `minutes > 0` and no `invoiceId`. Rates: the project's `hourlyRate`, else the user's.
@@ -614,3 +615,15 @@ AccountExport {
 - `POST /api/auth/register`: the web app sends the device's IANA timezone, so a new account's "today", overdue and week boundaries match what the user sees.
 - AI service: tool results reach the model with every UTC timestamp rewritten as local wall-clock time with its offset (`2026-12-17T09:00+05:30`), as do the data sent for the briefing, prospect insights, email drafts and proposals; the session prompt says so. `log_activity` answers an unreadable `occurredAt` with a clear error (was "Internal error"), and `update_invoice_status` with `paidAt` = today sends the current time before noon instead of a future noon the backend refuses.
 
+## Bug fixes: money and numbers (Round 8)
+
+- `PATCH /api/auth/me` with a new `currency` also moves the user's **draft** invoices to it; sent and paid invoices keep the currency they were issued in.
+- `GET /api/invoices/summary`: `outstanding`, `overdue`, `paidThisMonth`, `paidByMonth` and `byClient` count only invoices in the summary `currency`; sent/paid invoices in other currencies are listed per currency in the new `otherCurrencies` array instead of being added to the same number. The dashboard income goal counts only invoices in the user's currency.
+- `Project.billableMinutes` (new): billable tracked minutes, running billable timers included. Project earnings and budget use it; `trackedMinutes` still counts all time.
+- `GET /api/dashboard` `prospects.winRate` is `null` (was `0`) when no deal has been won or lost yet.
+- `PATCH /api/time-entries/:id` checks the 24-hour/future range only when `startedAt` or `endedAt` changes, so a forgotten timer longer than 24 hours can still be renamed, re-assigned or marked (non-)billable.
+- Time entries on a task that belongs to a project but carry no `projectId` are billed at that project's rate everywhere (unbilled time, invoice lines from time, dashboard earnings), as the timesheet already did, and invoice lines name that project.
+- `GET /api/tasks?due=week` = today through Sunday of the current week (was a rolling 7 days).
+- Completing a monthly recurring task whose rule has no `monthDay` pins the rule to the anchor's day of month (due date, else today), so the series no longer drifts to the 28th after a short month.
+- `POST /api/import/*` (CSV): timestamps with `Z` or an offset are converted to the user's local day; money cells accept dot thousands (`1.200.000`) and accounting brackets; a negative amount (`-500`, `(500)`) is left empty with a warning instead of being imported as positive or failing.
+- Amounts in next actions, notifications and agent answers keep their cents (`1,234.50 USD`, `$0.40`) and use the invoice's own currency; `list_invoices` totals are given per currency. Proposals keep hours to 2 decimals and read European amounts (`1.234,50`).

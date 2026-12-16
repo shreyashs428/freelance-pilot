@@ -38,7 +38,7 @@ export interface NotificationInput {
   currency: string;
   tasks: { id: string; title: string; dueDate: string | null; projectName: string | null }[];
   followUps: { id: string; title: string; dueAt: string; prospectId: string; prospectName: string }[];
-  invoices: { id: string; number: string; dueDate: string; clientName: string; amountDue: number; daysOverdue: number }[];
+  invoices: { id: string; number: string; dueDate: string; clientName: string; amountDue: number; daysOverdue: number; /** Defaults to the user's currency. */ currency?: string }[];
   runningTimer: { id: string; label: string; startedAt: string; minutes: number } | null;
   projects: { id: string; name: string; dueDate: string | null }[];
 }
@@ -51,11 +51,14 @@ export const MAX_NOTIFICATIONS = 60;
 
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { danger: 0, warning: 1, info: 2 };
 
+/** "$2,400", "$0.40": cents only when the amount has some (a small balance must not read "$0"). */
 const money = (value: number, currency: string) => {
+  const rounded = Math.round(value * 100) / 100;
+  const digits = Number.isInteger(rounded) ? 0 : 2;
   try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value);
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(rounded);
   } catch {
-    return `${Math.round(value)} ${currency}`;
+    return `${rounded.toFixed(digits)} ${currency}`;
   }
 };
 
@@ -122,7 +125,7 @@ export function buildNotifications(input: NotificationInput): Omit<NotificationI
       kind: 'invoice_overdue',
       severity: 'danger',
       title: `${inv.number} is overdue`,
-      body: `${money(inv.amountDue, input.currency)} from ${inv.clientName}, ${plural(inv.daysOverdue, 'day')} late`,
+      body: `${money(inv.amountDue, inv.currency ?? input.currency)} from ${inv.clientName}, ${plural(inv.daysOverdue, 'day')} late`,
       at: input.startOf(addDays(inv.dueDate, 1)),
       href: `/invoices/${inv.id}`,
       entity: { type: 'invoice', id: inv.id },

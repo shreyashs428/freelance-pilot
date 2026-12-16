@@ -38,6 +38,26 @@ describe('import spec', () => {
     expect(parseMoney('abc')).toBeNull();
   });
 
+  it('parses dot-grouped thousands and treats accounting brackets as negative (round 8)', () => {
+    expect(parseMoney('1.200.000')).toBe(1200000);
+    expect(parseMoney('€ 1.250.000')).toBe(1250000);
+    expect(parseMoney('1 200 000')).toBe(1200000);
+    expect(parseMoney('(1,500.00)')).toBe(-1500);
+    expect(parseMoney('-250')).toBe(-250);
+    expect(parseMoney('1.5')).toBe(1.5);
+    expect(parseMoney('10-20')).toBeNull();
+  });
+
+  it('reads a timestamp with a zone as the local day in the user\'s timezone (round 8)', () => {
+    expect(parseDateCell('2026-12-16T22:30:00Z', 'Asia/Kolkata')).toBe('2026-12-17');
+    expect(parseDateCell('2026-12-17T02:00:00Z', 'America/New_York')).toBe('2026-12-16');
+    expect(parseDateCell('2026-12-17T02:00:00+05:30', 'UTC')).toBe('2026-12-16');
+    // Without a zone the written day is kept.
+    expect(parseDateCell('2026-12-17 02:00', 'America/New_York')).toBe('2026-12-17');
+    const headers = ['Title', 'Due'];
+    expect(buildRow('tasks', headers, ['Ship', '2026-12-16T23:00:00.000Z'], { title: 'Title', dueDate: 'Due' }, 'Europe/Berlin').data).toEqual({ title: 'Ship', dueDate: '2026-12-17' });
+  });
+
   it('parses dates in several formats and rejects impossible ones', () => {
     expect(parseDateCell('2027-01-12')).toBe('2027-01-12');
     expect(parseDateCell('2027/1/2')).toBe('2027-01-02');

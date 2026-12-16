@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import type { Invoice, InvoiceSummary, UnbilledGroup } from '@/types'
 import { useInvoices, useInvoiceSummary, useUnbilled } from './hooks'
+import { sumByCurrency } from './invoice-math'
 import { InvoiceStatusBadge } from './status'
 
 type Tab = 'all' | 'outstanding' | 'overdue' | 'draft' | 'paid'
@@ -48,6 +49,20 @@ function SummaryCards({ s, currency }: { s: InvoiceSummary; currency: string }) 
         <StatCard label="Ready to bill" value={s.unbilled.amount} format={(v) => `≈ ${money(v)}`} icon={<Clock />} hint={`${formatDuration(s.unbilled.minutes)} unbilled`} />
       </StaggerItem>
     </Stagger>
+  )
+}
+
+/** Invoices issued in another currency are never added to the totals above; say what was left out. */
+export function OtherCurrenciesNote({ s }: { s: InvoiceSummary }) {
+  const others = (s.otherCurrencies ?? []).filter((o) => o.outstanding > 0 || o.paidThisMonth > 0)
+  if (!others.length) return null
+  const parts = others.map((o) =>
+    [o.outstanding > 0 && `${formatCurrency(o.outstanding, o.currency, { cents: true })} outstanding`, o.paidThisMonth > 0 && `${formatCurrency(o.paidThisMonth, o.currency, { cents: true })} paid this month`].filter(Boolean).join(', '),
+  )
+  return (
+    <p className="mt-2 px-1 text-xs text-fg-subtle" role="note">
+      Not included above (issued in another currency): {parts.join('; ')}.
+    </p>
   )
 }
 
@@ -163,7 +178,7 @@ export default function InvoicesPage() {
         }
       />
       <div className="space-y-4">
-        {summary.data ? <SummaryCards s={summary.data} currency={currency} /> : <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[104px] rounded-xl" />)}</div>}
+        {summary.data ? <><SummaryCards s={summary.data} currency={summary.data.currency || currency} /><OtherCurrenciesNote s={summary.data} /></> : <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[104px] rounded-xl" />)}</div>}
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0 space-y-3">
@@ -213,12 +228,12 @@ export default function InvoicesPage() {
             </Card>
             {list.length > 0 && (
               <p className="px-1 text-xs text-fg-subtle tabular">
-                {list.length} invoice{list.length === 1 ? '' : 's'} · {formatCurrency(list.reduce((s, i) => s + i.total, 0), currency, { cents: true })}
+                {list.length} invoice{list.length === 1 ? '' : 's'} · {sumByCurrency(list.map((i) => ({ amount: i.total, currency: i.currency })))}
               </p>
             )}
           </div>
           <div className="space-y-4">
-            {summary.data && <WhoOwes s={summary.data} currency={currency} />}
+            {summary.data && <WhoOwes s={summary.data} currency={summary.data.currency || currency} />}
             <ReadyToBill groups={unbilled.data?.groups ?? []} currency={currency} />
             {summary.data && summary.data.overdueCount > 0 && (
               <button type="button" onClick={() => setTab('overdue')} className="flex w-full items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/5 px-4 py-3 text-left text-[13px] text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-300">

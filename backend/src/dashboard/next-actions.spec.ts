@@ -86,4 +86,14 @@ describe('computeNextActions', () => {
     expect(items.map((i) => i.id)).toEqual(['update_close_date:p1']);
     expect(items[0]).toMatchObject({ title: 'Update the close date for Noah (Brightpath)', reason: 'Expected to close 3 days ago and still in proposal; your forecast counts it this month.', score: 62 });
   });
+
+  it('writes amounts with their cents and in the invoice\'s own currency (round 8)', () => {
+    const items = computeNextActions(
+      base({
+        currency: 'EUR',
+        invoices: [{ id: 'i1', number: 'INV-2026-0004', status: 'overdue', clientName: 'Acme', amountDue: 1234.5, total: 1234.5, daysOverdue: 3, createdAt: '2026-11-01T00:00:00Z', currency: 'USD' }],
+      }),
+    );
+    expect(items[0].reason).toBe('1,234.50 USD is 3 days overdue.');
+  });
 });

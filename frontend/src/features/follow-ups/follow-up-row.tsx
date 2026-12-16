@@ -22,10 +22,11 @@ export function rescheduleDate(dueAt: string, days: number, now = new Date()) {
   return d.toISOString()
 }
 
+/** Monday of next week at the follow-up's own time of day (midnight stays midnight). */
 export function nextWeekDate(dueAt: string, now = new Date()) {
   const base = new Date(dueAt)
   const monday = addDays(startOfWeek(now), 7)
-  monday.setHours(base.getHours() || 9, base.getMinutes(), 0, 0)
+  monday.setHours(base.getHours(), base.getMinutes(), 0, 0)
   return monday.toISOString()
 }
 

@@ -2,7 +2,8 @@ import { Repeat } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useId, useMemo, useState } from 'react'
 import { Input, Select } from '@/components/ui'
-import { formatShortDate, toISODate } from '@/lib/format'
+import { formatShortDate } from '@/lib/format'
+import { useToday } from '@/hooks/use-today'
 import { describeRecurrence, normalizeRecurrence, presetOf, ruleForPreset, upcomingDates, WEEKDAY_SHORT, type RecurrencePreset } from '@/lib/recurrence'
 import { cn } from '@/lib/utils'
 import type { ISODate, RecurrenceFreq, RecurrenceInput } from '@/types'
@@ -28,7 +29,7 @@ export function RecurrencePicker({ value, dueDate, onChange, className }: { valu
   // "Custom" stays open while editing even if the rule happens to match a preset.
   const [customOpen, setCustomOpen] = useState(false)
   const preset: RecurrencePreset = customOpen && value ? 'custom' : presetOf(value)
-  const [today] = useState(() => toISODate(new Date()))
+  const today = useToday()
 
   const anchor = dueDate ?? today
   const rule = value ? normalizeRecurrence(value, anchor) : null

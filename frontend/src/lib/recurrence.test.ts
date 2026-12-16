@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeRecurrence, isoWeekday, nextOccurrence, normalizeRecurrence, presetOf, ruleForPreset, upcomingDates } from './recurrence'
+import { describeRecurrence, isoWeekday, nextAfter, nextOccurrence, normalizeRecurrence, pinRecurrence, presetOf, ruleForPreset, upcomingDates } from './recurrence'
 
 describe('recurrence', () => {
   it('normalises rules and fills the month day from the anchor', () => {
@@ -38,3 +38,13 @@ describe('recurrence', () => {
     expect(presetOf({ freq: 'daily', interval: 3 })).toBe('custom')
   })
 })
+
+describe('pinRecurrence (round 8)', () => {
+  it('keeps an undated monthly series on its first day of the month across short months', () => {
+    const loose = normalizeRecurrence({ freq: 'monthly' }, null)
+    const pinned = pinRecurrence(loose, '2027-01-31')
+    expect(pinned.monthDay).toBe(31)
+    expect(nextAfter(pinned, nextAfter(pinned, '2027-01-31'))).toBe('2027-03-31')
+  })
+})
+

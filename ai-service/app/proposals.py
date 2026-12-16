@@ -43,6 +43,19 @@ class ProposalSection(BaseModel):
     body: str = Field(min_length=1)
 
 
+def _parse_amount(raw: str) -> str:
+    """ "$1,200.50", "€ 1.200,50", "1.250.000", "12,5" → a plain decimal string."""
+    s = re.sub(r"[^\d.,\-]", "", raw)
+    last_comma, last_dot = s.rfind(","), s.rfind(".")
+    if last_comma >= 0 and last_dot >= 0:
+        s = s.replace(".", "").replace(",", ".") if last_comma > last_dot else s.replace(",", "")
+    elif last_comma >= 0:
+        s = s.replace(",", "") if re.search(r",\d{3}$", s) else s.replace(",", ".")
+    elif s.count(".") > 1:
+        s = s.replace(".", "")
+    return s
+
+
 class PricingItem(BaseModel):
     description: str = Field(min_length=1, max_length=200)
     amount: float = Field(ge=0)
@@ -52,14 +65,15 @@ class PricingItem(BaseModel):
     @classmethod
     def _amount(cls, v: Any) -> float:
         if isinstance(v, str):
-            v = re.sub(r"[^\d.\-]", "", v.replace(",", ""))
+            v = _parse_amount(v)
         return round(float(v), 2)
 
     @field_validator("hours", mode="before")
     @classmethod
     def _hours(cls, v: Any) -> float | None:
+        # Two decimals: a quarter hour stays 0.25 (one decimal made it 0.2 and skewed the rate check).
         try:
-            return round(float(v), 1) if v not in (None, "") else None
+            return round(float(v), 2) if v not in (None, "") else None
         except (TypeError, ValueError):
             return None
 

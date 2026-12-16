@@ -16,8 +16,10 @@ describe('follow-ups', () => {
       [fu('late', new Date(2026, 11, 14, 9)), fu('earlier-today', new Date(2026, 11, 16, 9)), fu('today', new Date(2026, 11, 16, 17)), fu('soon', new Date(2026, 11, 18, 9)), fu('finished', new Date(2026, 11, 10), true)],
       NOW,
     )
-    expect(g.overdue.map((f) => f.id)).toEqual(['late'])
-    expect(g.today.map((f) => f.id)).toEqual(['earlier-today', 'today'])
+    // A follow-up whose time has passed is overdue, even earlier today (as on the dashboard, in
+    // notifications and in the row's own red icon); "Today" holds what is still ahead today.
+    expect(g.overdue.map((f) => f.id)).toEqual(['late', 'earlier-today'])
+    expect(g.today.map((f) => f.id)).toEqual(['today'])
     expect(g.upcoming.map((f) => f.id)).toEqual(['soon'])
     expect(g.done.map((f) => f.id)).toEqual(['finished'])
   })
@@ -28,6 +30,13 @@ describe('follow-ups', () => {
     const n = new Date(nextWeekDate(new Date(2026, 11, 16, 9).toISOString(), NOW))
     expect(n.getDay()).toBe(1)
     expect(n.getTime()).toBeGreaterThan(NOW.getTime())
+  })
+
+  it('keeps a midnight follow-up at midnight when pushed to next week', () => {
+    const n = new Date(nextWeekDate(new Date(2026, 11, 17, 0, 0).toISOString(), NOW))
+    expect([n.getDay(), n.getDate(), n.getHours(), n.getMinutes()]).toEqual([1, 21, 0, 0])
+    const m = new Date(nextWeekDate(new Date(2026, 11, 17, 14, 45).toISOString(), NOW))
+    expect([m.getDate(), m.getHours(), m.getMinutes()]).toEqual([21, 14, 45])
   })
 })
 

@@ -149,6 +149,7 @@ export class ImportExportService {
 
   private async analyse(m: EntityManager, user: User, entity: ImportEntity, dto: ImportPreviewDto): Promise<Analysed> {
     const { headers, data } = this.parse(dto.csv);
+    const tz = safeTimezone(user.timezone);
     const suggested = suggestMapping(entity, headers);
     const mapping = Object.fromEntries(Object.entries(dto.mapping ?? suggested).filter(([, h]) => !!h));
     this.checkMapping(entity, headers, mapping);
@@ -178,7 +179,7 @@ export class ImportExportService {
     const seenInFile = new Map<string, number>();
     const rows: Analysed['rows'] = [];
     for (let i = 0; i < data.length; i++) {
-      const built = buildRow(entity, headers, data[i], mapping);
+      const built = buildRow(entity, headers, data[i], mapping, tz);
       const row = i + 1;
       // Resolve references (tasks → project / prospect by name).
       for (const [field, name] of Object.entries(built.refs)) {

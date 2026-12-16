@@ -7,8 +7,9 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import type { Project } from '@/types'
 
-export function projectEarnings(p: Project, defaultRate: number) {
-  return (p.trackedMinutes / 60) * (p.hourlyRate ?? defaultRate)
+/** What the project's billable time is worth at its rate (non-billable time earns nothing). */
+export function projectEarnings(p: Pick<Project, 'billableMinutes' | 'hourlyRate'>, defaultRate: number) {
+  return ((p.billableMinutes ?? 0) / 60) * (p.hourlyRate ?? defaultRate)
 }
 
 export function ProjectCard({ project: p }: { project: Project }) {

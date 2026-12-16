@@ -44,7 +44,7 @@ import type {
 import { PROSPECT_STAGES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
 import { DEMO_EMAIL } from '@/lib/password'
-import { describeRecurrence, nextOccurrence, normalizeRecurrence } from '@/lib/recurrence'
+import { describeRecurrence, nextOccurrence, normalizeRecurrence, pinRecurrence } from '@/lib/recurrence'
 import { DEMO_BILLING, iso, isoDate, seed, type DocRow, type InvoiceRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
 
 const STORAGE_KEY = 'fp-mock-db'
@@ -157,6 +157,7 @@ function viewProject(p: MockDb['projects'][number]): Project {
     taskCount: tasks.length,
     doneTaskCount: tasks.filter((t) => t.status === 'done').length,
     trackedMinutes: db.time.filter((e) => e.projectId === p.id).reduce((n, e) => n + minutesOf(e), 0),
+    billableMinutes: db.time.filter((e) => e.projectId === p.id && e.billable).reduce((n, e) => n + minutesOf(e), 0),
   }
 }
 
@@ -254,7 +255,7 @@ function dashboard(): DashboardData {
       lost: lost.length,
       pipelineValue: active.reduce((n, p) => n + p.value, 0),
       weightedValue: Math.round(active.reduce((n, p) => n + (p.value * p.probability) / 100, 0)),
-      winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : 0,
+      winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : null,
       byStage: PROSPECT_STAGES.filter((s) => s !== 'lost').map((stage) => {
         const ps = db.prospects.filter((p) => p.stage === stage)
         return { stage, count: ps.length, value: ps.reduce((n, p) => n + p.value, 0) }
@@ -541,6 +542,7 @@ function invoiceSummary(): InvoiceSummary {
     paidByMonth: months.map((month) => ({ month, value: paidIn(month) })),
     unbilled: { minutes: u.minutes, amount: u.amount, entryCount: u.entryCount },
     byClient: [...byClient.values()].sort((a, b) => b.overdue - a.overdue || b.outstanding - a.outstanding),
+    otherCurrencies: [],
   }
 }
 
@@ -869,6 +871,7 @@ function applyTaskPatch(t: TaskRow, body: Record<string, unknown>) {
 function onStatusChange(t: TaskRow, before: Task['status']) {
   if (before === t.status || !t.recurrence || t.parentId) return
   if (t.status === 'done' && !t.nextOccurrenceId) {
+    t.recurrence = pinRecurrence(t.recurrence, t.dueDate ?? today())
     const due = nextOccurrence(t.recurrence, t.dueDate, today())
     if (!due) return
     const next: TaskRow = { ...t, id: newId('t'), status: 'todo', dueDate: due, completedAt: null, nextOccurrenceId: null, position: db.tasks.length, createdAt: iso(), updatedAt: iso() }
@@ -960,7 +963,8 @@ on('GET', '/tasks', ({ query }) => {
   const includeDone = query.get('includeDone') !== 'false'
   const due = query.get('due')
   const t0 = today()
-  const weekEnd = isoDate(7)
+  // "This week" ends on Sunday (weeks start on Monday), like the server.
+  const weekEnd = isoDate(6 - ((new Date().getDay() + 6) % 7))
   const list = db.tasks.filter(
     (t) =>
       (parentId ? t.parentId === parentId : !t.parentId) &&

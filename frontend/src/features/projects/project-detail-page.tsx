@@ -105,7 +105,7 @@ export default function ProjectDetailPage() {
               </div>
               <dl className="grid grid-cols-3 gap-6">
                 <Stat label="Tracked" value={formatDuration(p.trackedMinutes)} sub={`@ ${formatCurrency(rate, currency)}/h`} />
-                <Stat label="Earned" value={formatCurrency(earned, currency)} />
+                <Stat label="Earned" value={formatCurrency(earned, currency)} sub={`${formatDuration(p.billableMinutes ?? 0)} billable`} />
                 <Stat
                   label="Budget"
                   value={p.budget ? formatCurrency(p.budget, currency) : '—'}

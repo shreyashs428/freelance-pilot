@@ -57,6 +57,11 @@ export function normalizeRecurrence(input: RecurrenceInput, anchor: string | nul
   return { freq: input.freq, interval, weekdays, monthDay, until };
 }
 
+/** Fills in what the rule left to its anchor (a monthly rule's day of the month) so it stays fixed. */
+export function pinRecurrence(rule: Recurrence, anchor: string): Recurrence {
+  return rule.freq === 'monthly' && !rule.monthDay && isDateString(anchor) ? { ...rule, monthDay: parts(anchor)[2] } : rule;
+}
+
 function addMonthsClamped(date: string, months: number, monthDay: number): string {
   const [y, m] = parts(date);
   const index = y * 12 + (m - 1) + months;

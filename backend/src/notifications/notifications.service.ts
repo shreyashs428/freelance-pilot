@@ -58,7 +58,7 @@ export class NotificationsService {
       currency: user.currency,
       tasks: tasks.map((t) => ({ id: t.id, title: t.title, dueDate: t.dueDate, projectName: t.projectId ? (projectName.get(t.projectId) ?? null) : null })),
       followUps: followUps.map((f) => ({ id: f.id, title: f.title, dueAt: f.dueAt, prospectId: f.prospectId, prospectName: prospectName.get(f.prospectId) ?? 'a prospect' })),
-      invoices: overdueInvoices.map((i) => ({ id: i.id, number: i.number, dueDate: i.dueDate, clientName: i.clientCompany || i.clientName, amountDue: i.amountDue, daysOverdue: i.daysOverdue })),
+      invoices: overdueInvoices.map((i) => ({ id: i.id, number: i.number, dueDate: i.dueDate, clientName: i.clientCompany || i.clientName, amountDue: i.amountDue, daysOverdue: i.daysOverdue, currency: i.currency })),
       runningTimer: running
         ? { id: running.id, label: timerTask?.title ?? running.description ?? 'Untitled work', startedAt: running.startedAt, minutes: entryMinutes(running, now) }
         : null,

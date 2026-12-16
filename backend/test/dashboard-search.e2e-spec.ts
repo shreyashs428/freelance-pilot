@@ -63,7 +63,7 @@ describe('Dashboard & search (e2e)', () => {
     const v = await registerUser(app);
     const { body: d } = await api().get('/api/dashboard').set(bearer(v.token)).expect(200);
     expect(d.tasks).toEqual({ total: 0, open: 0, dueToday: 0, overdue: 0, completedThisWeek: 0 });
-    expect(d.prospects.winRate).toBe(0);
+    expect(d.prospects.winRate).toBeNull(); // no deal closed yet (round 8: was a misleading 0)
     expect(d.time.byDay.every((x: { minutes: number }) => x.minutes === 0)).toBe(true);
     expect(d.revenue.wonByMonth.every((x: { value: number }) => x.value === 0)).toBe(true);
     expect(d.todayTasks).toEqual([]);

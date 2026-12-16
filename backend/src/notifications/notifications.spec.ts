@@ -77,3 +77,17 @@ describe('saved view filters', () => {
     expect(() => cleanFilters('tasks', { q: ['a'] })).toThrow('must be a string');
   });
 });
+
+describe('notification amounts', () => {
+  it('keeps the cents of a small overdue amount and uses the invoice\'s currency (round 8)', () => {
+    const items = buildNotifications(
+      base({
+        currency: 'EUR',
+        invoices: [{ id: 'i1', number: 'INV-1', dueDate: '2026-12-10', clientName: 'Acme', amountDue: 0.4, daysOverdue: 6, currency: 'USD' }],
+      }),
+    );
+    expect(items[0].body).toBe('$0.40 from Acme, 6 days late');
+    const whole = buildNotifications(base({ invoices: [{ id: 'i2', number: 'INV-2', dueDate: '2026-12-10', clientName: 'Acme', amountDue: 2400, daysOverdue: 6 }] }));
+    expect(whole[0].body).toBe('$2,400 from Acme, 6 days late');
+  });
+});

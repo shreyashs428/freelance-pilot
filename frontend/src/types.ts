@@ -189,6 +189,8 @@ export interface Project {
   taskCount: number
   doneTaskCount: number
   trackedMinutes: number
+  /** Billable part of trackedMinutes (what earnings and budget use count). */
+  billableMinutes: number
 }
 
 export interface ProjectDetail extends Project {
@@ -319,6 +321,8 @@ export interface InvoiceSummary {
   paidByMonth: { month: string; value: number }[]
   unbilled: { minutes: number; amount: number; entryCount: number }
   byClient: ClientBalance[]
+  /** Sent/paid invoices issued in another currency: left out of the figures above (all in `currency`). */
+  otherCurrencies?: { currency: string; outstanding: number; overdue: number; paidThisMonth: number; invoiceCount: number }[]
 }
 
 export interface Conversation {
@@ -498,7 +502,8 @@ export interface DashboardData {
     lost: number
     pipelineValue: number
     weightedValue: number
-    winRate: number
+    /** Percent of closed deals won; null until a deal has been won or lost. */
+    winRate: number | null
     byStage: { stage: ProspectStage; count: number; value: number }[]
   }
   followUps: { dueToday: number; overdue: number; upcoming: FollowUp[] }

@@ -7,7 +7,7 @@ import { TASK_STATUSES, type TaskStatus } from '../common/enums';
 import type { OkResponse } from '../common/types';
 import { idsOf, orderCase, whereContains } from '../common/utils/sql';
 import { cleanText, likePattern, normalizeTags } from '../common/utils/text';
-import { addDays, localClock } from '../common/utils/time';
+import { addDays, localClock, startOfWeek } from '../common/utils/time';
 import { addTombstones } from '../knowledge/tombstones';
 import { Project } from '../projects/project.entity';
 import { Prospect } from '../prospects/prospect.entity';
@@ -15,7 +15,7 @@ import { entryMinutes } from '../time-entries/time-math';
 import { TimeEntry } from '../time-entries/time-entry.entity';
 import type { User } from '../users/user.entity';
 import { Task } from './task.entity';
-import { describeRecurrence, nextOccurrence, normalizeRecurrence, type Recurrence } from './recurrence';
+import { describeRecurrence, nextOccurrence, normalizeRecurrence, pinRecurrence, type Recurrence } from './recurrence';
 import { BulkTasksDto, CreateTaskDto, RecurrenceDto, ReorderTasksDto, TaskQueryDto, UpdateTaskDto } from './tasks.dto';
 
 export interface TaskView {
@@ -147,7 +147,8 @@ export class TasksService {
       const { today } = localClock(user.timezone);
       if (q.due === 'today') qb.andWhere('t.dueDate = :today', { today });
       else if (q.due === 'overdue') qb.andWhere(`t.dueDate < :today AND t.status != 'done'`, { today });
-      else if (q.due === 'week') qb.andWhere('t.dueDate >= :today AND t.dueDate <= :end', { today, end: addDays(today, 6) });
+      // "This week": from today to Sunday (weeks start on Monday, like the dashboard and calendar).
+      else if (q.due === 'week') qb.andWhere('t.dueDate >= :today AND t.dueDate <= :end', { today, end: addDays(startOfWeek(today), 6) });
       else qb.andWhere('t.dueDate IS NULL');
     }
     if (q.recurring === true) qb.andWhere('t.recurrence IS NOT NULL');
@@ -310,7 +311,11 @@ export class TasksService {
   private async spawnNext(m: EntityManager, user: User, task: Task): Promise<Task | null> {
     if (!task.recurrence || task.parentId || task.nextOccurrenceId) return null;
     const { today } = localClock(user.timezone);
-    const dueDate = nextOccurrence(task.recurrence, task.dueDate, today);
+    // A monthly rule made without a due date gets its day of the month now, so the series keeps it
+    // (otherwise a task first done on the 31st slides to the 28th after February and stays there).
+    const rule = pinRecurrence(task.recurrence, task.dueDate ?? today);
+    task.recurrence = rule;
+    const dueDate = nextOccurrence(rule, task.dueDate, today);
     if (!dueDate) return null;
     const now = new Date().toISOString();
     const next = m.create(Task, {
