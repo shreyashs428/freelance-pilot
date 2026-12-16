@@ -112,6 +112,15 @@ APPROVED_NOTE = (
 
 REJECTED_MESSAGE = "Okay — I won't do that. Nothing was changed."
 
+CUT_OFF_MESSAGE = (
+    "\n\n_I hit the length limit for one answer and had to stop here. "
+    "Ask me to **continue**, or ask for less at once._"
+)
+
+#: Appended to an error once a write tool succeeded in the same run (a plain retry would repeat it).
+SAVED_CHANGES_NOTE = ("The changes I had already made are saved (see the steps above), so ask me to continue "
+                      "instead of repeating the request.")
+
 MAX_STEPS_MESSAGE = (
     "\n\nI've reached the number of steps I can take in one go. "
     "Tell me to **continue** and I'll pick up where I left off."

@@ -114,3 +114,6 @@ export const SUGGESTED_PROMPTS = [
   { title: 'Draft a follow-up to my hottest lead', prompt: 'Draft a follow-up email to my hottest lead, using what we discussed last time.' },
   { title: 'What did I promise Acme last week?', prompt: 'What did I promise Acme last week? Check my notes, activities and documents.' },
 ]
+
+/** Longest copilot message the API accepts (`POST /api/ai/chat`, after trimming). */
+export const MAX_CHAT_MESSAGE_CHARS = 8000

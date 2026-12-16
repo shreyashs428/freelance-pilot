@@ -6,7 +6,7 @@ import { Markdown } from '@/components/markdown'
 import { Avatar, Button } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
-import type { AssistantMessage, UiMessage } from './chat-reducer'
+import { hasSavedChanges, type AssistantMessage, type UiMessage } from './chat-reducer'
 import { CitationChip } from './citation-chip'
 import { citeRefFromHref, linkifyCitations } from './citations'
 import { ConfirmCard } from './confirm-card'
@@ -33,6 +33,9 @@ function AssistantBody({ m, onRespond, onRetry, busy, isLast }: { m: AssistantMe
   )
   const text = useMemo(() => linkifyCitations(m.content, m.sources), [m.content, m.sources])
   const thinking = m.streaming && !m.content && !m.status && !m.steps.some((s) => s.state === 'pending')
+  // After a write step finished, Retry/Regenerate would replay the request and repeat it: offer "continue" instead.
+  const saved = !m.streaming && (!!m.error || m.stopped) && hasSavedChanges(m)
+  const savedHint = saved && isLast && !(m.error ?? '').includes('continue')
 
   return (
     <div className="min-w-0 flex-1 space-y-2.5">
@@ -71,14 +74,17 @@ function AssistantBody({ m, onRespond, onRetry, busy, isLast }: { m: AssistantMe
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/5 px-3 py-2 text-[13px] text-rose-700 dark:text-rose-300">
           <AlertTriangle className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">{m.error}</span>
-          {isLast && (
+          {isLast && !saved && (
             <Button size="xs" variant="ghost" leftIcon={<RotateCw />} onClick={onRetry} disabled={busy}>
               Retry
             </Button>
           )}
         </div>
       )}
-      {m.stopped && isLast && !m.error && (
+      {savedHint && (
+        <p className="text-xs text-fg-muted">The changes above were already saved. Ask me to continue instead of sending the request again.</p>
+      )}
+      {m.stopped && isLast && !m.error && !saved && (
         <Button size="xs" variant="ghost" leftIcon={<RotateCw />} onClick={onRetry} disabled={busy}>
           Regenerate
         </Button>

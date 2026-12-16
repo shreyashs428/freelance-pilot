@@ -24,6 +24,11 @@ export class SseParser {
     return out;
   }
 
+  /** True while the text fed so far stops inside an event (no blank line after it yet). */
+  get midEvent(): boolean {
+    return this.buffer.replace(/\r/g, '').trim().length > 0;
+  }
+
   /** Parses whatever is left once the stream has ended (a final event without a blank line). */
   flush(): Record<string, unknown>[] {
     const rest = this.buffer.replace(/\r\n?/g, '\n').trim();

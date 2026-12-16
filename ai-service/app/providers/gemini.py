@@ -206,6 +206,9 @@ class GeminiProvider(Provider):
         except httpx.HTTPError as exc:
             raise ProviderError("gemini", f"connection failed ({type(exc).__name__})") from exc
 
+        if finish is None:
+            # Closed early without a finishReason: never present a cut-off answer or run a half-streamed call.
+            raise ProviderError("gemini", "the stream ended before the model finished")
         log.info("gemini model=%s finish=%s in=%s out=%s latency=%.0fms", self.model, finish, usage.input_tokens, usage.output_tokens, (time.perf_counter() - started) * 1000)
         if finish in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "MALFORMED_FUNCTION_CALL") and not text_parts and not calls:
             raise ProviderError("gemini", f"generation stopped ({finish})")

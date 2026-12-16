@@ -282,3 +282,38 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 395 passed (was 391), new `test_money_round8.py` (cents and invoice currency in agent answers, per-currency `list_invoices`, European amounts and hour precision in proposals).
 - Frontend: 191 passed (36 files; was 182): new `money.test.tsx` (billable project earnings, time-page project rates, win rate, per-currency totals, other-currency note), `use-today.test.tsx` (midnight rollover), recurrence pin, earlier-today follow-ups overdue, midnight "Next week".
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings; was 45) clean; smoke run of backend + AI service with the demo user: dashboard win rate 75, summary USD 4,550 outstanding with `otherCurrencies` empty; after switching to EUR the draft moved to EUR, headline outstanding 0 EUR and the USD invoices listed under `otherCurrencies`; projects report `billableMinutes`; `due=week` ended on Sunday 2026-12-20; CSV preview read "1.200.000" as 1,200,000 and left "(500)" empty with a warning; AI service health 200 (AI disabled without keys, as expected).
+
+## Round 9: Bug fixes 4/10 – the agent loop, its stream and recovery
+
+### Found
+- AI service `Agent._run`: a model turn cut off by the output limit or the context window (`stop: max_tokens`) ended the run silently; a truncated answer looked finished, and when the cut fell inside a tool call (a long draft) the bubble stayed empty.
+- AI service Groq and Gemini adapters: a stream that closed early without a finish reason was taken as a complete turn, so a half-written answer was presented as final and a half-streamed tool call whose arguments happened to parse was executed.
+- AI service `Agent`: after a write tool or an approved action had succeeded, a later failure (provider dropped mid-answer, all providers down, internal error) still said "Please try again", and the web app's Retry/Regenerate replayed the request, creating the task or invoice a second time.
+- AI service tool validation: schema patterns used Python's `$`, which also matches before a trailing newline, so ids, dates and times like `"t1\n"` passed validation and reached backend paths and bodies.
+- AI service tool validation: Python's JSON parser accepts `NaN`/`Infinity` in model-streamed arguments (Groq), and `number` arguments let them through (`NaN < 0` is false), to be sent to the backend as invalid JSON.
+- Backend `ChatService.stream`: the assistant message, the new pending confirmation and the generated title were saved only after the response had ended, so approving a confirmation as soon as it arrived could answer `409` and a reload right after the stream could miss the answer.
+- Backend `ChatService.stream`: when the AI service died in the middle of an SSE frame, the backend's own `error` frame was glued onto the partial frame, making one unreadable event; the client silently dropped the error and showed a cut-off answer as complete.
+- Backend `POST /ai/chat`: a message of only whitespace passed validation, was stored as an empty user turn and then failed inside the AI service with "There is no message to respond to".
+- Frontend `hydrateMessages`: after a reload every answered confirmation showed "No longer pending", including approved actions that had run and cancelled ones.
+- Frontend chat store: a stream that ended without `done`, `error` or `confirm` (connection closed under it) left the answer looking complete, with no error and no Retry.
+- Frontend `ChatInput`: a message over the API's 8,000-character limit was sent anyway; the box was cleared, the request failed with a raw validation message and Retry could only fail again.
+
+### Fixed
+- `Agent._run` ends a cut-off turn with a text note ("I hit the length limit… ask me to continue"), the whole answer when nothing else was streamed.
+- `GroqProvider`/`GeminiProvider.stream_turn` raise `ProviderError("the stream ended before the model finished")` when no finish reason arrived: fallback when nothing was streamed, an `error` otherwise; no tool call is run.
+- New `Agent.writes_done` (successful write/confirm tool results) and `Agent._failure()`: errors after a write say the changes are saved and ask the user to continue; new `hasSavedChanges()` hides Retry/Regenerate (and makes `retry()` a no-op) for an answer that completed a write step, with a short hint instead.
+- `validation._pattern()` compiles schema patterns with ECMA semantics (unescaped `$` → `\Z`); `_type_ok` refuses non-finite numbers.
+- `ChatService.stream` persists before `res.end()`.
+- `SseParser.midEvent` / `StreamCollector.midFrame`: the backend ends a partial frame with a blank line before writing its own `error` + `done`.
+- `ChatDto.message` is trimmed before validation (`@Trim()`), with a clear 1–8000 character message; the dev mock API does the same.
+- `storedDecision()` reads the decision the backend stored as the next user turn (`Approved: …` with a matching `tool_result`, or `Cancelled: …`) and shows approved, cancelled or expired.
+- The chat store marks a stream with no terminal event as "The connection closed before the answer was complete".
+- `ChatInput` shows a counter near the limit, keeps an over-long message in the box (`aria-invalid`, Send disabled) and never sends it; new `MAX_CHAT_MESSAGE_CHARS`.
+- Contract: trimmed `message`, persistence before the stream ends, partial-frame handling, cut-off note, errors after writes, early-closed provider streams, pattern and number validation, and a Round 9 section.
+
+### Tests
+- Backend unit: 135 passed (22 suites; was 134): `StreamCollector.midFrame`.
+- Backend e2e: 174 passed (19 suites; was 169), new `agent-stream.e2e-spec.ts` (error delivered after a mid-frame drop and after a clean close inside a frame, answer and confirmation stored before the stream ends with a slowed-down save, whitespace-only message `400` with nothing stored, trimmed message). Four of the five fail on the previous commit (the trim case already passed).
+- AI service: 407 passed (was 395), new `test_agent_loop_round9.py` (cut-off notes with and without text, errors after a write and after an approved action, no change without writes, Groq/Gemini early close, fallback on an early close, trailing-newline ids/dates/times, `NaN`/`Infinity`, a newline id never reaching the backend, every registry pattern anchored at the true end). Evals unchanged (62 scenarios, recall 100%).
+- Frontend: 201 passed (37 files; was 191), new `agent-loop.test.tsx` (approved/cancelled/failed/superseded confirmations after a reload, a stream without `done`, terminal `confirm`/`error`, no replay after a write, no Retry/Regenerate after writes but Retry for read-only answers, the 8,000-character limit).
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings as before) clean; smoke run of backend + AI service with the demo user: AI health 200 (AI disabled without keys), whitespace-only chat message `400` with no conversation stored, `hi` → `503 AI_DISABLED`; the agent loop driven by scripted providers against the live API refused a `"abc\n"` task id before any request, created a task, then on a mid-answer provider failure said the change was saved and to continue; a cut-off turn ended with the length-limit note (the smoke task was deleted afterwards).

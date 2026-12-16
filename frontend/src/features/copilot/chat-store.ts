@@ -9,6 +9,7 @@ import {
   applyEvent,
   createAssistantMessage,
   createUserMessage,
+  hasSavedChanges,
   hydrateMessages,
   type AssistantMessage,
   type UiMessage,
@@ -59,8 +60,12 @@ export const useChatStore = create<ChatState>()((set, get) => {
     const bubble = createAssistantMessage()
     set((s) => ({ messages: [...s.messages, bubble], streaming: true, lastRequest: request }))
 
+    // The stream must finish with `done` (or `error`, or a `confirm` that ends it). Without one the connection was
+    // closed under us and the answer would look complete when it is not.
+    let finished = false
     const onEvent = (ev: AgentEvent) => {
       if (runId !== runSeq) return
+      if (ev.type === 'done' || ev.type === 'error' || ev.type === 'confirm') finished = true
       if (ev.type === 'conversation') {
         set({ conversationId: ev.conversationId })
         if (ev.messageId) patchMessage(bubble.id, (m) => applyEvent(m, ev))
@@ -83,7 +88,13 @@ export const useChatStore = create<ChatState>()((set, get) => {
         signal: ac.signal,
         onEvent,
       })
-      if (runId === runSeq) patchMessage(bubble.id, (m) => ({ ...m, streaming: false, status: null }))
+      if (runId === runSeq)
+        patchMessage(bubble.id, (m) => ({
+          ...m,
+          streaming: false,
+          status: null,
+          error: finished ? m.error : m.error ?? 'The connection closed before the answer was complete. Please try again.',
+        }))
     } catch (err) {
       if (runId !== runSeq) return
       if (isAbortError(err)) {
@@ -134,6 +145,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
       if (!lastRequest || streaming) return
       // Drop the failed assistant bubble, then replay the same request.
       const last = messages[messages.length - 1]
+      // Replaying a request whose answer already changed data would make those changes twice.
+      if (last?.role === 'assistant' && hasSavedChanges(last)) return
       if (last?.role === 'assistant' && (last.error || last.stopped)) set({ messages: messages.slice(0, -1) })
       await run(lastRequest)
     },

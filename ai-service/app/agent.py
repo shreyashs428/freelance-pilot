@@ -28,7 +28,7 @@ from .jsonutil import dumps_compact
 from .memory import load_memories, memory_block, rank_memories
 from .observability import RunRecorder
 from .planning import PLAN_NUDGE, needs_plan
-from .prompts import APPROVED_NOTE, MAX_STEPS_MESSAGE, REJECTED_MESSAGE, agent_system_prompt
+from .prompts import APPROVED_NOTE, CUT_OFF_MESSAGE, MAX_STEPS_MESSAGE, REJECTED_MESSAGE, SAVED_CHANGES_NOTE, agent_system_prompt
 from .timeutil import localize_timestamps
 from .titles import generate_title
 from .rag.citations import CitationGuard
@@ -176,6 +176,8 @@ class Agent:
         self._announced: set[int] = set()
         self._text_tail = ""  # last characters of streamed text, for spacing between steps
         self.steps = 0
+        #: Successful write/confirm tool runs in this request: a failure after them must not invite a blind retry.
+        self.writes_done = 0
         self.preretrieval_timeout = preretrieval_timeout
         #: Agentic RAG: per-request retrieval context and the streaming citation guard.
         self.rag = getattr(ctx, "rag", None)
@@ -212,7 +214,7 @@ class Agent:
         except Exception:  # noqa: BLE001 - keep the stream well-formed no matter what
             log.exception("agent crashed")
             self.recorder.outcome = "error"
-            yield {"type": "error", "message": "Something went wrong on my side. Please try again."}
+            yield self._failure("Something went wrong on my side.")
         finally:
             log.info("agent finished steps=%s latency=%.0fms", self.steps, (time.perf_counter() - started) * 1000)
         if title_task is not None:
@@ -257,6 +259,9 @@ class Agent:
             self.recorder.on_tool(str(event.get("id")), str(event.get("name")), bool(event.get("ok")), float(event.get("durationMs") or 0))
             if event.get("name") == "remember" and event.get("ok") and (event.get("data") or {}).get("created", True):
                 self.recorder.memory_saved += 1
+            tool = get_tool(str(event.get("name")))
+            if event.get("ok") and tool is not None and tool.kind in ("write", "confirm"):
+                self.writes_done += 1
 
     # ------------------------------------------------------------------ internals
     def _guard_stats(self) -> GuardStats | None:
@@ -274,6 +279,10 @@ class Agent:
         p = self.providers[idx]
         self._announced.add(idx)
         return {"type": "start", "provider": p.name, "model": p.model}
+
+    def _failure(self, message: str, retry: str = "Please try again.") -> Event:
+        """An error event; once data was changed in this run it says so, because "try again" would repeat those writes."""
+        return {"type": "error", "message": f"{message} {SAVED_CHANGES_NOTE if self.writes_done else retry}"}
 
     def _space_text(self, text: str) -> str:
         """Separate text of a new step from text streamed in an earlier step."""
@@ -506,17 +515,22 @@ class Agent:
                     else:
                         yield item
             except _MidStreamFailure:
-                yield {"type": "error", "message": "The AI provider stopped responding mid-answer. Please try again."}
+                yield self._failure("The AI provider stopped responding mid-answer.")
                 return
             except _ProvidersExhausted:
-                yield {"type": "error", "message": "All AI providers are unavailable right now. Please try again in a moment."}
+                yield self._failure("All AI providers are unavailable right now.", "Please try again in a moment.")
                 return
             assert turn is not None
             self.recorder.on_usage(turn.usage)
             messages.append(turn.message)
 
             if turn.stop == "max_tokens":
+                # The provider cut the turn off (output limit or context window): never end silently, the
+                # bubble would look finished (or stay empty when the cut fell inside a tool call).
                 log.info("turn stopped at max_tokens")
+                note = CUT_OFF_MESSAGE if self._text_tail else CUT_OFF_MESSAGE.lstrip()
+                self._text_tail = note[-4:]
+                yield {"type": "text", "delta": note}
                 return
             calls = turn.message.tool_calls
             if not calls:

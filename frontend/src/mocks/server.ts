@@ -1776,9 +1776,16 @@ on('POST', '/ai/rag/reindex', async () => {
   db.lastSyncedAt = iso()
   return json({ ok: true, documents: corpus().length })
 })
-on('POST', '/ai/chat', ({ body, raw }) =>
-  new Response(chatStream(body as Parameters<typeof chatStream>[0], raw.signal), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
-)
+on('POST', '/ai/chat', ({ body, raw }) => {
+  const req = body as Parameters<typeof chatStream>[0]
+  // Same rule as the API: the message is trimmed first and must be 1–8000 characters.
+  if (typeof req.message === 'string') {
+    const message = req.message.trim()
+    if (!message || message.length > 8000) return error(400, 'message must be 1 to 8000 characters long (not counting surrounding spaces)')
+    req.message = message
+  }
+  return new Response(chatStream(req, raw.signal), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+})
 
 // Calendar (Round 3)
 function calendarItems(from: string, to: string, types: Set<string>): CalendarItem[] {

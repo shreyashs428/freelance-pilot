@@ -1,4 +1,4 @@
-import { isHiddenTool } from '@/lib/tools'
+import { isHiddenTool, toolInvalidations } from '@/lib/tools'
 import { uid } from '@/lib/utils'
 import type { AgentEvent, ChatMessage, MessageFeedback, PlanStep, RunStats, SourceItem } from '@/types'
 
@@ -142,6 +142,33 @@ export function applyEvents(msg: AssistantMessage, events: AgentEvent[]) {
   return events.reduce(applyEvent, msg)
 }
 
+/**
+ * True when an answer already changed data (a write step finished): replaying the request after it failed or was
+ * stopped would repeat those writes (a second task, a second invoice), so the UI offers "continue" instead.
+ */
+export function hasSavedChanges(m: AssistantMessage): boolean {
+  return m.steps.some((s) => s.state === 'ok' && toolInvalidations(s.name).length > 0)
+}
+
+/**
+ * How a stored confirmation was answered. The backend records the decision as the next user turn
+ * (`Approved: <summary>` / `Cancelled: <summary>`); an approval only counts once the action actually ran, i.e. the
+ * answer after it carries a `tool_result` with the confirmation's id.
+ */
+function storedDecision(messages: ChatMessage[], index: number, confirm: ConfirmRequest): ConfirmRequest['state'] {
+  const next = messages[index + 1]
+  const label = confirm.summary || confirm.name
+  if (next?.role !== 'user') return 'expired'
+  if (next.content === `Cancelled: ${label}`) return 'cancelled'
+  if (next.content === `Approved: ${label}`) {
+    const ran = messages
+      .slice(index + 2)
+      .some((m) => m.role === 'assistant' && (m.events ?? []).some((e) => e.type === 'tool_result' && e.id === confirm.id))
+    if (ran) return 'approved'
+  }
+  return 'expired'
+}
+
 /** Rebuild UI messages from stored history, including tool steps / sources / confirms. */
 export function hydrateMessages(messages: ChatMessage[]): UiMessage[] {
   return messages.map((m, index) => {
@@ -160,7 +187,7 @@ export function hydrateMessages(messages: ChatMessage[]): UiMessage[] {
       feedback: m.feedback ?? null,
     }
     if (msg.confirm?.state === 'pending' && index < messages.length - 1) {
-      msg = { ...msg, confirm: { ...msg.confirm, state: 'expired' } }
+      msg = { ...msg, confirm: { ...msg.confirm, state: storedDecision(messages, index, msg.confirm) } }
     }
     // Steps never resolved in history: show them as finished rather than spinning forever.
     msg = { ...msg, steps: msg.steps.map((s) => (s.state === 'pending' ? { ...s, state: 'ok' as const } : s)) }

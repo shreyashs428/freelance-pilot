@@ -6,7 +6,9 @@ malformed or truncated call becomes a clean error result the model can correct.
 
 from __future__ import annotations
 
+import math
 import re
+from functools import lru_cache
 from typing import Any
 
 _TYPES: dict[str, tuple[type, ...]] = {
@@ -20,9 +22,18 @@ _TYPES: dict[str, tuple[type, ...]] = {
 }
 
 
+@lru_cache(maxsize=256)
+def _pattern(pattern: str) -> re.Pattern[str]:
+    r"""JSON Schema patterns are ECMA-262 regexes: there `$` only matches at the very end, while Python's `$`
+    also matches before a trailing newline (so "abc\n" passed `^[a-z]+$`). An unescaped `$` becomes `\Z`."""
+    return re.compile(re.sub(r"(?<!\\)\$", r"\\Z", pattern))
+
+
 def _type_ok(value: Any, typ: str) -> bool:
     if typ in ("integer", "number") and isinstance(value, bool):
         return False
+    if typ in ("integer", "number") and isinstance(value, float) and not math.isfinite(value):
+        return False  # Python's json accepts NaN/Infinity; JSON (and the backend) does not
     if typ == "integer" and isinstance(value, float):
         return value.is_integer()
     return isinstance(value, _TYPES[typ])
@@ -46,7 +57,7 @@ def validate(value: Any, schema: dict[str, Any], path: str = "input") -> list[st
             errors.append(f"{path} must not be empty" if schema["minLength"] == 1 else f"{path} is too short")
         if "maxLength" in schema and len(value) > schema["maxLength"]:
             errors.append(f"{path} is longer than {schema['maxLength']} characters")
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        if "pattern" in schema and not _pattern(schema["pattern"]).search(value):
             errors.append(f"{path} has an invalid format ('{value[:40]}')")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:

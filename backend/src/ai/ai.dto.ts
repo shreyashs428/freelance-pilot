@@ -31,7 +31,13 @@ export class ChatContextDto {
 
 export class ChatDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() conversationId?: string;
-  @ApiPropertyOptional({ maxLength: 8000 }) @IsOptionalNotNull() @IsString() @Length(1, 8000) message?: string;
+  /** Trimmed first: a message of only spaces/newlines is refused (it used to be stored as an empty turn). */
+  @ApiPropertyOptional({ maxLength: 8000 })
+  @IsOptionalNotNull()
+  @Trim()
+  @IsString()
+  @Length(1, 8000, { message: 'message must be 1 to 8000 characters long (not counting surrounding spaces)' })
+  message?: string;
   @ApiPropertyOptional({ type: ChatActionDto }) @IsOptionalNotNull() @ValidateNested() @Type(() => ChatActionDto) action?: ChatActionDto;
   @ApiPropertyOptional({ type: ChatContextDto }) @IsOptional() @ValidateNested() @Type(() => ChatContextDto) context?: ChatContextDto;
 }

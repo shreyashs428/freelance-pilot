@@ -65,4 +65,15 @@ describe('StreamCollector', () => {
     c.end();
     expect(c.text).toBe('café ☕');
   });
+
+  it('knows when the bytes so far stop inside a frame (round 9)', () => {
+    const c = new StreamCollector();
+    c.feedBytes(enc.encode('data: {"type":"start"}\n\n: ping\n\n'));
+    expect(c.midFrame).toBe(false);
+    c.feedBytes(enc.encode('data: {"type":"text","del'));
+    expect(c.midFrame).toBe(true);
+    c.feedBytes(enc.encode('ta":"x"}\r\n\r\n'));
+    expect(c.midFrame).toBe(false);
+    expect(c.text).toBe('x');
+  });
 });

@@ -70,6 +70,11 @@ export class StreamCollector {
     this.feedEvents(this.parser.feed(this.decoder.decode(chunk, { stream: true })));
   }
 
+  /** True when the bytes passed through so far end inside an SSE frame (the upstream died mid-write). */
+  get midFrame(): boolean {
+    return this.parser.midEvent;
+  }
+
   end(): void {
     this.feedEvents(this.parser.feed(this.decoder.decode()));
     this.feedEvents(this.parser.flush());
@@ -283,9 +288,17 @@ export class ChatService {
       }
     };
     res.on('close', onClose);
+    // Set when the passed-through bytes stopped inside a frame: our own frame must not be glued onto it
+    // ("data: {partial" + "data: {error}" is one unreadable event, so the client never saw the error).
+    let midFrame = false;
     const emit = (event: Record<string, unknown>) => {
       collector.record(event);
-      if (!clientGone && !res.writableEnded) res.write(sseFrame(event));
+      if (clientGone || res.writableEnded) return;
+      if (midFrame) {
+        res.write('\n\n');
+        midFrame = false;
+      }
+      res.write(sseFrame(event));
     };
 
     try {
@@ -301,6 +314,7 @@ export class ChatService {
           if (!res.write(Buffer.from(chunk))) await waitForDrain(res);
           collector.feedBytes(chunk);
         }
+        midFrame = collector.midFrame;
         collector.end();
         if (!clientGone && !collector.sawDone) {
           emit({ type: 'error', message: 'The AI stream ended unexpectedly. Please try again.' });
@@ -308,6 +322,8 @@ export class ChatService {
         }
       }
     } catch (err) {
+      midFrame = collector.midFrame;
+      collector.end();
       if (!clientGone) {
         if (!(err instanceof AiUnreachableError) && !(err instanceof HttpException)) this.logger.warn(`Agent stream failed: ${String(err)}`);
         emit({ type: 'error', message: ChatService.errorText(err) });
@@ -315,10 +331,12 @@ export class ChatService {
       }
     } finally {
       res.off('close', onClose);
-      if (!res.writableEnded) res.end();
+      // Save before ending the response: the client may act on the stream's end at once (approve the confirmation
+      // it just got, reload the conversation, refetch the title), which must find the answer already stored.
       await this.persist(user, prep.conv.id, assistantId, prep.seq + 1, collector, collector.bytes === 0 ? prep.pending : null).catch((e) =>
         this.logger.error(`Failed to save the assistant message: ${String(e)}`),
       );
+      if (!res.writableEnded) res.end();
     }
   }
 

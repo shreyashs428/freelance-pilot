@@ -169,6 +169,10 @@ class GroqProvider(Provider):
         except httpx.HTTPError as exc:
             raise ProviderError("groq", f"connection failed ({type(exc).__name__})") from exc
 
+        if finish is None:
+            # The connection closed cleanly but early: the text is unfinished and the last tool call may be half
+            # written (and still parse). Fail so the agent falls back (or reports it) instead of acting on it.
+            raise ProviderError("groq", "the stream ended before the model finished")
         calls = acc.result()
         log.info("groq model=%s finish=%s in=%s out=%s latency=%.0fms", self.model, finish, usage.input_tokens, usage.output_tokens, (time.perf_counter() - started) * 1000)
         message = ChatMessage(role="assistant", content="".join(text_parts), tool_calls=calls)

@@ -1,6 +1,7 @@
 import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip } from '@/components/ui'
+import { MAX_CHAT_MESSAGE_CHARS } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 
 export function ChatInput({
@@ -32,9 +33,12 @@ export function ChatInput({
     if (autoFocus) requestAnimationFrame(() => ref.current?.focus())
   }, [autoFocus])
 
+  const length = value.trim().length
+  const tooLong = length > MAX_CHAT_MESSAGE_CHARS
   const send = () => {
     const text = value.trim()
-    if (!text || streaming) return
+    // The API refuses longer messages: keep the text in the box (instead of losing it to an error) until it is shortened.
+    if (!text || streaming || text.length > MAX_CHAT_MESSAGE_CHARS) return
     onSend(text)
     setValue('')
   }
@@ -66,8 +70,16 @@ export function ChatInput({
         }}
         rows={1}
         placeholder={placeholder}
+        aria-invalid={tooLong || undefined}
+        aria-describedby={length > MAX_CHAT_MESSAGE_CHARS * 0.9 ? 'copilot-input-count' : undefined}
         className="max-h-[200px] min-h-9 flex-1 resize-none bg-transparent py-2 text-sm leading-relaxed outline-none placeholder:text-fg-subtle"
       />
+      {length > MAX_CHAT_MESSAGE_CHARS * 0.9 && (
+        <span id="copilot-input-count" aria-live="polite" className={cn('shrink-0 self-center text-[11px] tabular-nums', tooLong ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-fg-subtle')}>
+          {length.toLocaleString()} / {MAX_CHAT_MESSAGE_CHARS.toLocaleString()}
+          {tooLong && <span className="sr-only"> characters, too long to send</span>}
+        </span>
+      )}
       {streaming ? (
         <Tooltip content="Stop generating">
           <button type="button" onClick={onStop} aria-label="Stop generating" className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-fg text-bg transition-transform hover:scale-105 active:scale-95">
@@ -77,7 +89,7 @@ export function ChatInput({
       ) : (
         <button
           type="submit"
-          disabled={!value.trim()}
+          disabled={!value.trim() || tooLong}
           aria-label="Send message"
           className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-gradient text-white transition-[transform,opacity] hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-40"
         >
