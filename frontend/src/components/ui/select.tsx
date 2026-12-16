@@ -26,6 +26,7 @@ export function Select({ options, placeholder, className, selectSize = 'md', id,
         id={id ?? field?.id}
         aria-describedby={field?.describedBy}
         aria-invalid={field?.invalid || undefined}
+        aria-required={field?.required || undefined}
         className={cn(controlClasses, heights[selectSize], 'cursor-pointer appearance-none pr-8')}
         {...props}
       >

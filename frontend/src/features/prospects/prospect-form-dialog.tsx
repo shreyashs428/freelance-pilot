@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button, Dialog, Field, Input, Select, Textarea } from '@/components/ui'
 import { TagInput } from '@/components/tag-input'
-import { SOURCE_LABELS, STAGE_META } from '@/lib/constants'
+import { SOURCE_LABELS, STAGE_META, STAGE_PROBABILITY } from '@/lib/constants'
 import type { CreateDefaults } from '@/stores/ui'
 import { PROSPECT_SOURCES, PROSPECT_STAGES, type Prospect, type ProspectInput, type ProspectSource, type ProspectStage } from '@/types'
 import { useCreateProspect, useUpdateProspect } from './hooks'
@@ -57,8 +57,11 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
     if (!form.name.trim()) errs.name = 'Name is required'
     if (form.email && !EMAIL_RE.test(form.email.trim())) errs.email = 'Enter a valid email'
     if (form.value < 0) errs.value = 'Value can’t be negative'
-    const prob = form.probability === '' ? undefined : Number(form.probability)
-    if (prob !== undefined && (prob < 0 || prob > 100)) errs.probability = '0–100'
+    // Probability: an untouched field leaves it to the server (a stage change then applies the new stage's
+    // default); an emptied field means "use the stage default"; anything typed must be a whole 0–100.
+    const touched = !editing || form.probability !== String(prospect.probability)
+    const prob = !touched ? undefined : form.probability === '' ? (editing ? STAGE_PROBABILITY[form.stage] : undefined) : Number(form.probability)
+    if (prob !== undefined && !(Number.isInteger(prob) && prob >= 0 && prob <= 100)) errs.probability = 'Enter a whole number from 0 to 100'
     setErrors(errs)
     if (Object.keys(errs).length) return
     const body: ProspectInput = {
@@ -99,19 +102,19 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
     >
       <form id="prospect-form" onSubmit={submit} className="grid gap-4 p-5 sm:grid-cols-2" noValidate>
         <Field label="Name" required error={errors.name}>
-          <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Jane Cooper" data-autofocus autoComplete="off" />
+          <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Jane Cooper" maxLength={200} data-autofocus autoComplete="off" />
         </Field>
         <Field label="Company">
-          <Input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="Acme Inc." autoComplete="off" />
+          <Input value={form.company} onChange={(e) => set('company', e.target.value)} placeholder="Acme Inc." maxLength={200} autoComplete="off" />
         </Field>
         <Field label="Email" error={errors.email}>
-          <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="jane@acme.com" autoComplete="off" />
+          <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="jane@acme.com" maxLength={254} autoComplete="off" />
         </Field>
         <Field label="Phone">
-          <Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+1 555 000 1234" autoComplete="off" />
+          <Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+1 555 000 1234" maxLength={50} autoComplete="off" />
         </Field>
         <Field label="Website" className="sm:col-span-2">
-          <Input type="url" value={form.website} onChange={(e) => set('website', e.target.value)} placeholder="https://acme.com" autoComplete="off" />
+          <Input type="url" value={form.website} onChange={(e) => set('website', e.target.value)} placeholder="https://acme.com" maxLength={500} autoComplete="off" />
         </Field>
         <Field label="Stage">
           <Select value={form.stage} onChange={(e) => set('stage', e.target.value as ProspectStage)} options={PROSPECT_STAGES.map((s) => ({ value: s, label: STAGE_META[s].label }))} />
@@ -123,7 +126,7 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
           <Input type="number" min={0} step={100} inputMode="decimal" value={form.value} onChange={(e) => set('value', Number(e.target.value))} />
         </Field>
         <Field label="Probability (%)" hint="Leave empty to use the stage default" error={errors.probability}>
-          <Input type="number" min={0} max={100} value={form.probability} onChange={(e) => set('probability', e.target.value)} placeholder="Auto" />
+          <Input type="number" min={0} max={100} step={1} inputMode="numeric" value={form.probability} onChange={(e) => set('probability', e.target.value)} placeholder="Auto" />
         </Field>
         <Field label="Expected close date" hint="Feeds the revenue forecast" className="sm:col-span-2">
           <Input type="date" value={form.expectedCloseDate} onChange={(e) => set('expectedCloseDate', e.target.value)} className="sm:max-w-56" />
@@ -132,7 +135,7 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
           <TagInput value={form.tags} onChange={(t) => set('tags', t)} />
         </Field>
         <Field label="Notes" className="sm:col-span-2">
-          <Textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={3} placeholder="Context, needs, budget signals…" />
+          <Textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={3} maxLength={20000} placeholder="Context, needs, budget signals…" />
         </Field>
       </form>
     </Dialog>

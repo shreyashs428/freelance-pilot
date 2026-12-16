@@ -43,7 +43,16 @@ export function LineItemsEditor({ lines, onChange, currency, errors }: { lines: 
                       {i + 1}
                     </span>
                   )}
-                  <Input inputSize="sm" value={l.description} onChange={(e) => update(l.key, { description: e.target.value })} placeholder="Describe the work or item" aria-label={`Line ${i + 1} description`} maxLength={500} />
+                  <Input
+                    inputSize="sm"
+                    value={l.description}
+                    onChange={(e) => update(l.key, { description: e.target.value })}
+                    placeholder="Describe the work or item"
+                    aria-label={`Line ${i + 1} description`}
+                    aria-invalid={!!errors?.[l.key] || undefined}
+                    aria-describedby={errors?.[l.key] ? `${l.key}-error` : undefined}
+                    maxLength={500}
+                  />
                 </div>
                 <Input inputSize="sm" type="number" inputMode="decimal" min={0} step="0.25" value={l.quantity} onChange={(e) => update(l.key, { quantity: e.target.value })} aria-label={`Line ${i + 1} quantity`} className="text-right tabular" />
                 <Input inputSize="sm" type="number" inputMode="decimal" min={0} step="0.01" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: e.target.value })} placeholder="0.00" aria-label={`Line ${i + 1} unit price`} className="text-right tabular" />
@@ -52,7 +61,11 @@ export function LineItemsEditor({ lines, onChange, currency, errors }: { lines: 
                   <Trash2 />
                 </Button>
               </div>
-              {errors?.[l.key] && <p className="px-2 pb-1 text-xs text-rose-600 dark:text-rose-400">{errors[l.key]}</p>}
+              {errors?.[l.key] && (
+                <p id={`${l.key}-error`} role="alert" className="px-2 pb-1 text-xs text-rose-600 dark:text-rose-400">
+                  {errors[l.key]}
+                </p>
+              )}
             </motion.li>
           ))}
         </AnimatePresence>

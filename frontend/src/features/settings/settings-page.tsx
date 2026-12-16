@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot, CheckCircle2, Monitor, Moon, Palette, ReceiptText, Sun, User as UserIcon, XCircle } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Page, PageHeader } from '@/components/page'
 import { Avatar, Badge, Button, Card, CardHeader, Field, Input, Select, Skeleton, Textarea } from '@/components/ui'
@@ -8,6 +8,7 @@ import { useAiEnabled, useAiStatus } from '@/features/ai/hooks'
 import { api } from '@/lib/api'
 import { CURRENCIES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/format'
+import { rebaseForm } from '@/lib/form-sync'
 import { toastError } from '@/lib/optimistic'
 import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
@@ -50,13 +51,19 @@ function ProfileCard() {
   const timezones = useMemo(() => listTimezones(), [])
   const currencies = useMemo(() => (user && !CURRENCIES.includes(user.currency) ? [user.currency, ...CURRENCIES] : CURRENCIES), [user])
 
-  // Sync when the user record arrives/changes from the server.
-  useEffect(() => setForm(toForm(user)), [user])
+  // Follow the user record when it arrives or changes (another card saved, another tab), keeping unsaved edits.
+  const [syncedUser, setSyncedUser] = useState(user)
+  if (syncedUser !== user) {
+    setSyncedUser(user)
+    setForm((f) => rebaseForm(f, toForm(syncedUser), toForm(user)))
+  }
 
   const save = useMutation({
     mutationFn: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone'>>) => api.auth.updateMe(body),
     onSuccess: (u) => {
       setUser(u)
+      setSyncedUser(u)
+      setForm(toForm(u))
       qc.setQueryData(qk.me, u)
       qc.invalidateQueries({ queryKey: qk.dashboard })
       toast.success('Settings saved')
@@ -99,7 +106,7 @@ function ProfileCard() {
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name" error={errors.name} required>
-            <Input value={form.name} onChange={(e) => set('name')(e.target.value)} autoComplete="name" />
+            <Input value={form.name} onChange={(e) => set('name')(e.target.value)} autoComplete="name" maxLength={120} />
           </Field>
           <Field label="Email" hint="Contact support to change your email.">
             <Input value={user.email} readOnly disabled />
@@ -146,16 +153,18 @@ function BillingCard() {
   const qc = useQueryClient()
   const [form, setForm] = useState(() => toBillingForm(user))
   const [errors, setErrors] = useState<Partial<Record<keyof BillingForm, string>>>({})
-  // Re-sync when the user record changes on the server (adjusting state during render).
+  // Follow the user record when it changes (adjusting state during render), keeping unsaved edits.
   const [syncedUser, setSyncedUser] = useState(user)
   if (syncedUser !== user) {
     setSyncedUser(user)
-    setForm(toBillingForm(user))
+    setForm((f) => rebaseForm(f, toBillingForm(syncedUser), toBillingForm(user)))
   }
   const save = useMutation({
     mutationFn: (body: Partial<BillingProfile>) => api.auth.updateMe(body),
     onSuccess: (u) => {
       setUser(u)
+      setSyncedUser(u)
+      setForm(toBillingForm(u))
       qc.setQueryData(qk.me, u)
       qc.invalidateQueries({ queryKey: ['invoice'] })
       toast.success('Billing details saved', { description: 'They appear on every invoice.' })

@@ -40,3 +40,13 @@ export function groupBy<T, K extends string>(items: T[], key: (item: T) => K): R
 export function isAbortError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
 }
+
+/**
+ * True while an input method editor (Japanese, Chinese, Korean…) is composing: its Enter confirms the
+ * conversion and its Escape cancels it, so neither may submit, add a tag or close a dialog.
+ * Safari reports the confirming keydown as keyCode 229 with `isComposing` already false.
+ */
+export function isComposingKey(e: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
+  const n = e.nativeEvent ?? e
+  return !!(n.isComposing || e.isComposing) || n.keyCode === 229 || e.keyCode === 229
+}

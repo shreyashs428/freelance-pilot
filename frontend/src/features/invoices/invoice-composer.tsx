@@ -7,6 +7,7 @@ import { useProjects } from '@/features/projects/hooks'
 import { useProspects } from '@/features/prospects/hooks'
 import { addDays, formatCurrency, formatDuration, formatShortDate, parseISODate, toISODate } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { EMAIL_RE } from '@/features/auth/use-auth-actions'
 import { useAuthStore } from '@/stores/auth'
 import type { CreateDefaults } from '@/stores/ui'
 import type { InvoiceDetail, InvoiceInput, InvoicePatch, Prospect } from '@/types'
@@ -158,11 +159,13 @@ function ComposerDialog({ open, onClose, defaults, invoice }: ComposerProps) {
   const totals = computeTotals([...timeLines, ...form.lines.map((l) => ({ amount: draftAmount(l) }))], Number(form.taxRate) || 0, Number(form.discount) || 0)
   const subtotalRaw = totals.subtotal
   const discountTooHigh = (Number(form.discount) || 0) > subtotalRaw
+  const discountValue = Number(form.discount)
   const projectOptions = (projects.data ?? []).filter((p) => !form.prospectId || p.prospectId === form.prospectId || p.id === form.projectId)
 
   const validate = () => {
     const errs: Record<string, string> = {}
     if (!form.clientName.trim()) errs.clientName = 'Who is this invoice for?'
+    if (form.clientEmail.trim() && !EMAIL_RE.test(form.clientEmail.trim())) errs.clientEmail = 'Enter a valid email address'
     if (!form.issueDate) errs.issueDate = 'Pick an issue date'
     if (!form.dueDate) errs.dueDate = 'Pick a due date'
     else if (form.issueDate && form.dueDate < form.issueDate) errs.dueDate = 'Due date must be on or after the issue date'
@@ -172,7 +175,8 @@ function ComposerDialog({ open, onClose, defaults, invoice }: ComposerProps) {
     }
     const rate = Number(form.taxRate)
     if (form.taxRate !== '' && (!(rate >= 0) || rate > 100)) errs.taxRate = '0–100%'
-    if (discountTooHigh) errs.discount = 'Larger than the subtotal'
+    if (form.discount.trim() !== '' && !(Number.isFinite(discountValue) && discountValue >= 0)) errs.discount = 'Enter 0 or more'
+    else if (discountTooHigh) errs.discount = 'Larger than the subtotal'
     if (!timeLines.length && !form.lines.length) errs.lines = editing ? 'An invoice needs at least one line' : 'Include some unbilled time or add a line item'
     setErrors(errs)
     return Object.keys(errs).length === 0
@@ -261,7 +265,7 @@ function ComposerDialog({ open, onClose, defaults, invoice }: ComposerProps) {
             <Field label="Company">
               <Input value={form.clientCompany} onChange={(e) => set('clientCompany', e.target.value)} placeholder="Optional" maxLength={200} />
             </Field>
-            <Field label="Email">
+            <Field label="Email" error={errors.clientEmail}>
               <Input type="email" value={form.clientEmail} onChange={(e) => set('clientEmail', e.target.value)} placeholder="billing@client.com" maxLength={254} />
             </Field>
             <Field label="Billing address">
@@ -371,7 +375,11 @@ function ComposerDialog({ open, onClose, defaults, invoice }: ComposerProps) {
             <ReceiptText className="size-4 text-fg-subtle" /> {scoped ? 'Additional line items' : 'Line items'}
           </h3>
           <LineItemsEditor lines={form.lines} onChange={(lines) => set('lines', lines)} currency={currency} errors={errors} />
-          {errors.lines && <p className="text-xs text-rose-600 dark:text-rose-400">{errors.lines}</p>}
+          {errors.lines && (
+            <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+              {errors.lines}
+            </p>
+          )}
           {removedTime.length > 0 && (
             <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
               Removing {removedTime.length === 1 ? 'a tracked-time line' : `${removedTime.length} tracked-time lines`} puts {formatDuration(removedTime.reduce((s, it) => s + (it.minutes ?? 0), 0))} back into unbilled time.

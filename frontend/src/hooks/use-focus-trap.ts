@@ -1,4 +1,5 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { isComposingKey } from '@/lib/utils'
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
@@ -7,6 +8,11 @@ let lockCount = 0
 
 /** Trap focus inside `ref` while active, close on Escape, restore focus and lock body scroll. */
 export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean, onEscape?: () => void) {
+  // The latest handler, so Escape never runs a stale closure from the render that opened the trap.
+  const escapeRef = useRef(onEscape)
+  useLayoutEffect(() => {
+    escapeRef.current = onEscape
+  })
   useEffect(() => {
     if (!active) return
     const node = ref.current
@@ -28,11 +34,13 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     const onKeyDown = (e: KeyboardEvent) => {
       if (!node) return
       if (e.key === 'Escape') {
+        // Escape while an input method is composing cancels the composition, not the dialog.
+        if (isComposingKey(e)) return
         // Only the top-most trap handles Escape.
         const traps = document.querySelectorAll('[data-focus-trap]')
         if (traps[traps.length - 1] !== node) return
         e.stopPropagation()
-        onEscape?.()
+        escapeRef.current?.()
         return
       }
       if (e.key !== 'Tab') return

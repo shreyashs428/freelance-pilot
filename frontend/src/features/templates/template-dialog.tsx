@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge, Button, Dialog, EmptyState, Skeleton } from '@/components/ui'
+import { LoadError } from '@/components/load-error'
 import { useAddActivity } from '@/features/prospects/hooks'
 import { cn } from '@/lib/utils'
 import { useUiStore } from '@/stores/ui'
@@ -14,7 +15,8 @@ export function TemplateDialog({ open, onClose, prospect }: { open: boolean; onC
   const templates = useTemplates(open)
   const list = templates.data?.templates ?? []
   const [picked, setPicked] = useState<string | null>(null)
-  const selected = picked ?? list[0]?.id ?? null
+  // A remembered pick that is no longer in the list (deleted since) falls back to the first template.
+  const selected = (picked && list.some((t) => t.id === picked) ? picked : list[0]?.id) ?? null
   const setSelected = setPicked
   const [copied, setCopied] = useState(false)
   const rendered = useRenderedTemplate(open ? selected : null, prospect.id)
@@ -37,7 +39,11 @@ export function TemplateDialog({ open, onClose, prospect }: { open: boolean; onC
 
   return (
     <Dialog open={open} onClose={onClose} title="Use a template" description={`Filled in for ${prospect.name}. Placeholders in [brackets] have no value yet.`} size="xl">
-      {templates.isLoading ? (
+      {templates.isError && !templates.data ? (
+        <div className="p-5">
+          <LoadError bare what="your templates" error={templates.error} onRetry={() => templates.refetch()} />
+        </div>
+      ) : templates.isLoading ? (
         <div className="grid gap-4 p-5 sm:grid-cols-[14rem_1fr]">
           <Skeleton className="h-48 rounded-xl" />
           <Skeleton className="h-48 rounded-xl" />
@@ -81,7 +87,11 @@ export function TemplateDialog({ open, onClose, prospect }: { open: boolean; onC
           </ul>
           <div className="min-w-0 space-y-3">
             <AnimatePresence mode="wait" initial={false}>
-              {rendered.isLoading || !r ? (
+              {rendered.isError && !r ? (
+                <motion.div key="error" exit={{ opacity: 0 }}>
+                  <LoadError bare what="this template" error={rendered.error} onRetry={() => rendered.refetch()} />
+                </motion.div>
+              ) : rendered.isLoading || !r ? (
                 <motion.div key="loading" exit={{ opacity: 0 }}>
                   <Skeleton className="h-64 w-full rounded-xl" />
                 </motion.div>

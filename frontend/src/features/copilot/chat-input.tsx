@@ -2,7 +2,7 @@ import { ArrowUp, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Tooltip } from '@/components/ui'
 import { MAX_CHAT_MESSAGE_CHARS } from '@/lib/constants'
-import { cn } from '@/lib/utils'
+import { cn, isComposingKey } from '@/lib/utils'
 
 export function ChatInput({
   onSend,
@@ -63,7 +63,7 @@ export function ChatInput({
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) {
             e.preventDefault()
             send()
           }

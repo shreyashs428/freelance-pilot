@@ -24,22 +24,28 @@ function initial(p?: Project, d?: CreateDefaults) {
 
 export function ProjectFormDialog({ open, onClose, project, defaults }: { open: boolean; onClose: () => void; project?: Project; defaults?: CreateDefaults }) {
   const [form, setForm] = useState(() => initial(project, defaults))
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<{ name?: string; budget?: string; hourlyRate?: string; dueDate?: string }>({})
   const create = useCreateProject()
   const update = useUpdateProject()
   const prospects = useProspects()
   useEffect(() => {
     if (open) {
       setForm(initial(project, defaults))
-      setError(null)
+      setErrors({})
     }
   }, [open, project, defaults])
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!form.name.trim()) return setError('Name is required')
-    if (form.startDate && form.dueDate && form.dueDate < form.startDate) return setError('Due date must be after the start date')
+    const errs: typeof errors = {}
+    if (!form.name.trim()) errs.name = 'Name is required'
+    const amount = (v: string) => v.trim() === '' || (Number.isFinite(Number(v)) && Number(v) >= 0)
+    if (!amount(form.budget)) errs.budget = 'Enter 0 or more, or leave empty'
+    if (!amount(form.hourlyRate)) errs.hourlyRate = 'Enter 0 or more, or leave empty'
+    if (form.startDate && form.dueDate && form.dueDate < form.startDate) errs.dueDate = 'Due date must be on or after the start date'
+    setErrors(errs)
+    if (Object.keys(errs).length) return
     const body: ProjectInput = {
       name: form.name.trim(),
       description: form.description.trim() || null,
@@ -73,11 +79,11 @@ export function ProjectFormDialog({ open, onClose, project, defaults }: { open: 
       }
     >
       <form id="project-form" onSubmit={submit} className="grid gap-4 p-5 sm:grid-cols-2" noValidate>
-        <Field label="Name" required error={error} className="sm:col-span-2">
-          <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Website redesign" data-autofocus />
+        <Field label="Name" required error={errors.name} className="sm:col-span-2">
+          <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Website redesign" maxLength={200} data-autofocus />
         </Field>
         <Field label="Description" className="sm:col-span-2">
-          <Textarea value={form.description} onChange={(e) => set('description', e.target.value)} rows={3} placeholder="Scope, deliverables, links…" />
+          <Textarea value={form.description} onChange={(e) => set('description', e.target.value)} rows={3} maxLength={20000} placeholder="Scope, deliverables, links…" />
         </Field>
         <Field label="Status">
           <Select value={form.status} onChange={(e) => set('status', e.target.value as ProjectStatus)} options={PROJECT_STATUSES.map((s) => ({ value: s, label: PROJECT_STATUS_META[s].label }))} />
@@ -85,17 +91,17 @@ export function ProjectFormDialog({ open, onClose, project, defaults }: { open: 
         <Field label="Client">
           <Select value={form.prospectId} onChange={(e) => set('prospectId', e.target.value)} placeholder="No client" options={(prospects.data ?? []).map((p) => ({ value: p.id, label: p.company ? `${p.name} · ${p.company}` : p.name }))} />
         </Field>
-        <Field label="Budget">
+        <Field label="Budget" error={errors.budget}>
           <Input type="number" min={0} step={100} value={form.budget} onChange={(e) => set('budget', e.target.value)} placeholder="5000" />
         </Field>
-        <Field label="Hourly rate" hint="Overrides your default rate">
+        <Field label="Hourly rate" hint="Overrides your default rate" error={errors.hourlyRate}>
           <Input type="number" min={0} step={5} value={form.hourlyRate} onChange={(e) => set('hourlyRate', e.target.value)} placeholder="Default" />
         </Field>
         <Field label="Start date">
           <Input type="date" value={form.startDate} onChange={(e) => set('startDate', e.target.value)} />
         </Field>
-        <Field label="Due date">
-          <Input type="date" value={form.dueDate} onChange={(e) => set('dueDate', e.target.value)} />
+        <Field label="Due date" error={errors.dueDate}>
+          <Input type="date" value={form.dueDate} min={form.startDate || undefined} onChange={(e) => set('dueDate', e.target.value)} />
         </Field>
         <fieldset className="sm:col-span-2">
           <legend className="mb-1.5 text-[13px] font-medium">Color</legend>

@@ -48,6 +48,8 @@ export function DocEditorDialog({ open, onClose, doc, defaults, onSaved }: { ope
     if (!form.content.trim()) errs.content = 'Add some content'
     if (form.content.length > MAX_CHARS) errs.content = `Max ${MAX_CHARS.toLocaleString()} characters`
     setErrors(errs)
+    // The content error is shown under the editor: leave the preview so it can be seen (and fixed).
+    if (errs.content) setTab('write')
     if (Object.keys(errs).length) return
     const body = { ...form, title: form.title.trim(), prospectId: form.prospectId || null, projectId: form.projectId || null }
     const opts = {
@@ -85,7 +87,7 @@ export function DocEditorDialog({ open, onClose, doc, defaults, onSaved }: { ope
     >
       <form id="doc-form" onSubmit={submit} className="grid gap-4 p-5 md:grid-cols-4" noValidate>
         <Field label="Title" required error={errors.title} className="md:col-span-3">
-          <Input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Acme — Statement of Work v2" data-autofocus />
+          <Input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Acme — Statement of Work v2" maxLength={200} data-autofocus />
         </Field>
         <Field label="Kind">
           <Select value={form.kind} onChange={(e) => set('kind', e.target.value as KnowledgeKind)} options={KNOWLEDGE_KINDS.map((k) => ({ value: k, label: KIND_META[k].label }))} />

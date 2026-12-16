@@ -1,6 +1,6 @@
 import { ArrowRight, Calendar, Clock, ExternalLink, FolderKanban, Play, Plus, Repeat, Sparkles, Square, Timer, Trash2, UserRound } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, CheckCircle, Drawer, Field, Input, ProgressBar, Select, Skeleton, Textarea, Tooltip } from '@/components/ui'
 import { TagInput } from '@/components/tag-input'
@@ -10,11 +10,12 @@ import { useProspects } from '@/features/prospects/hooks'
 import { useRunningTimer, useStartTimer, useStopTimer } from '@/features/time/hooks'
 import { PRIORITY_META, STATUS_META } from '@/lib/constants'
 import { formatDue, formatDuration, formatRelativeTime } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, isComposingKey } from '@/lib/utils'
 import { useUiStore } from '@/stores/ui'
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskDetail, type TaskInput, type TaskPriority, type TaskStatus } from '@/types'
 import { useFocusStore } from '@/features/focus/focus-store'
 import { useCreateTask, useDeleteTasks, useTask, useToggleTaskDone, useUpdateTask } from './hooks'
+import { parseEstimate } from './estimate'
 import { RecurrencePicker } from './recurrence-picker'
 
 export function TaskDrawer() {
@@ -63,9 +64,47 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
 
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description ?? '')
+  const [estimateText, setEstimateText] = useState(task.estimateMinutes != null ? String(task.estimateMinutes) : '')
+  const [estimateError, setEstimateError] = useState<string | null>(null)
   const [newSub, setNewSub] = useState('')
 
   const save = (patch: Partial<TaskInput>) => update.mutate({ id: task.id, patch })
+
+  // Text fields are saved on blur, and whatever is still unsaved is flushed when the drawer closes or
+  // switches task (Escape, the close button, a link): closing must never depend on a blur event firing.
+  const sent = useRef<{ title?: string; description?: string | null; estimate?: number | null }>({})
+  const commitTitle = () => {
+    const t = title.trim()
+    if (!t) return setTitle(task.title)
+    if (t !== task.title && t !== sent.current.title) {
+      sent.current.title = t
+      save({ title: t })
+    }
+  }
+  const commitDescription = () => {
+    const d = description.trim() ? description : null
+    if (d !== (task.description ?? null) && d !== sent.current.description) {
+      sent.current.description = d
+      save({ description: d })
+    }
+  }
+  const commitEstimate = () => {
+    const parsed = parseEstimate(estimateText)
+    setEstimateError(parsed.ok ? null : parsed.error)
+    if (parsed.ok && parsed.value !== (task.estimateMinutes ?? null) && parsed.value !== sent.current.estimate) {
+      sent.current.estimate = parsed.value
+      save({ estimateMinutes: parsed.value })
+    }
+  }
+  const flush = useRef(() => {})
+  useLayoutEffect(() => {
+    flush.current = () => {
+      commitTitle()
+      commitDescription()
+      if (parseEstimate(estimateText).ok) commitEstimate()
+    }
+  })
+  useEffect(() => () => flush.current(), [])
   const timerOnThis = running?.taskId === task.id
   const subtasks = task.subtasks ?? []
   const doneSubs = subtasks.filter((s) => s.status === 'done').length
@@ -78,14 +117,15 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
         <textarea
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => title.trim() && title.trim() !== task.title && save({ title: title.trim() })}
+          onBlur={commitTitle}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !isComposingKey(e)) {
               e.preventDefault()
               e.currentTarget.blur()
             }
           }}
           rows={1}
+          maxLength={300}
           aria-label="Task title"
           className={cn(
             'w-full resize-none rounded-lg bg-transparent px-1 py-1 text-lg font-semibold leading-snug tracking-tight outline-none transition-colors hover:bg-surface-2 focus:bg-surface-2 [field-sizing:content]',
@@ -140,17 +180,8 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
         <Field label="Due date">
           <Input type="date" defaultValue={task.dueDate ?? ''} onChange={(e) => save({ dueDate: e.target.value || null })} />
         </Field>
-        <Field label="Estimate (minutes)">
-          <Input
-            type="number"
-            min={0}
-            step={15}
-            defaultValue={task.estimateMinutes ?? ''}
-            onBlur={(e) => {
-              const v = e.target.value ? Number(e.target.value) : null
-              if (v !== task.estimateMinutes) save({ estimateMinutes: v })
-            }}
-          />
+        <Field label="Estimate (minutes)" error={estimateError}>
+          <Input type="number" min={0} max={100000} step={15} inputMode="numeric" value={estimateText} onChange={(e) => setEstimateText(e.target.value)} onBlur={commitEstimate} />
         </Field>
         <Field label="Project">
           <Select value={task.projectId ?? ''} onChange={(e) => save({ projectId: e.target.value || null })} placeholder="No project" options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))} />
@@ -186,7 +217,8 @@ function TaskDetailBody({ task, onClose }: { task: TaskDetail; onClose: () => vo
         <Textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          onBlur={() => description !== (task.description ?? '') && save({ description: description || null })}
+          onBlur={commitDescription}
+          maxLength={20000}
           placeholder="Add more detail…"
           autoGrow
           rows={4}

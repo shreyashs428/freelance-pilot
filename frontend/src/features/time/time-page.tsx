@@ -119,8 +119,9 @@ function LiveTimer() {
   )
 }
 
-function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useCreateTimeEntry()
+  const today = useToday()
   const tasks = useTasks({ includeDone: true })
   const projects = useProjects()
   const [date, setDate] = useState(() => toISODate(new Date()))
@@ -131,6 +132,22 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const [projectId, setProjectId] = useState('')
   const [billable, setBillable] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Every opening starts a fresh entry for today: the dialog stays mounted, so without this it reopened with
+  // the last entry's text and times (logging it twice with one click) and the day it was first opened.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setDate(today)
+      setFrom('09:00')
+      setTo('10:00')
+      setDescription('')
+      setTaskId('')
+      setProjectId('')
+      setBillable(true)
+      setError(null)
+    }
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -172,7 +189,7 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
     >
       <form id="manual-time" onSubmit={submit} className="grid gap-4 p-5 sm:grid-cols-3" noValidate>
         <Field label="Description" className="sm:col-span-3">
-          <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What did you work on?" data-autofocus />
+          <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What did you work on?" maxLength={500} data-autofocus />
         </Field>
         <Field label="Date">
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />

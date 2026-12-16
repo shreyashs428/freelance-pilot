@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useState } from 'react'
-import { cn } from '@/lib/utils'
+import { cn, isComposingKey } from '@/lib/utils'
 import { controlClasses, useField } from './ui/field'
 
 /** Chip-style tag editor: Enter/comma adds, Backspace removes the last tag. */
@@ -37,6 +37,7 @@ export function TagInput({ value, onChange, placeholder = 'Add tag…', classNam
           else setDraft(v)
         }}
         onKeyDown={(e) => {
+          if (isComposingKey(e)) return
           if (e.key === 'Enter' && draft.trim()) {
             e.preventDefault()
             add(draft)

@@ -35,6 +35,9 @@ export const STAGE_META: Record<ProspectStage, { label: string; className: strin
   lost: { label: 'Lost', className: 'bg-rose-500/12 text-rose-700 dark:text-rose-300 ring-rose-500/25', dot: 'bg-rose-500', hex: '#f43f5e' },
 }
 
+/** Default win probability (%) of each stage, as the API applies it (backend `STAGE_PROBABILITY`). */
+export const STAGE_PROBABILITY: Record<ProspectStage, number> = { lead: 10, contacted: 20, qualified: 40, proposal: 60, negotiation: 80, won: 100, lost: 0 }
+
 export const SOURCE_LABELS: Record<ProspectSource, string> = {
   referral: 'Referral',
   upwork: 'Upwork',

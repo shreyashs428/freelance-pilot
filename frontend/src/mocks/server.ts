@@ -44,13 +44,13 @@ import type {
 import { PROSPECT_STAGES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
 import { DEMO_EMAIL } from '@/lib/password'
+import { STAGE_PROBABILITY } from '@/lib/constants'
 import { describeRecurrence, nextOccurrence, normalizeRecurrence, pinRecurrence } from '@/lib/recurrence'
 import { DEMO_BILLING, iso, isoDate, seed, type DocRow, type InvoiceRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
 
 const STORAGE_KEY = 'fp-mock-db'
 const TOKEN = 'mock-token'
 const DAY = 86_400_000
-const STAGE_PROBABILITY: Record<ProspectStage, number> = { lead: 10, contacted: 20, qualified: 30, proposal: 50, negotiation: 75, won: 100, lost: 0 }
 const AI_ENABLED = (() => {
   try {
     return localStorage.getItem('fp-mock-ai') !== 'off'

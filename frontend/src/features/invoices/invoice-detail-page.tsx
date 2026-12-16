@@ -1,6 +1,6 @@
 import { ArrowLeft, BadgeCheck, Check, CircleDollarSign, Clock, FolderKanban, MoreHorizontal, Pencil, Printer, ReceiptText, Send, Trash2, Undo2, UserRound } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Page } from '@/components/page'
 import { Button, Card, CardBody, CardHeader, ConfirmDialog, Dialog, DropdownMenu, EmptyState, Field, Input, Skeleton, type MenuItem } from '@/components/ui'
@@ -14,11 +14,15 @@ import { InvoiceStatusBadge } from './status'
 import { LoadError } from '@/components/load-error'
 import { isNotFound } from '@/lib/api'
 
-function MarkPaidDialog({ open, onClose, invoice }: { open: boolean; onClose: () => void; invoice: InvoiceDetail }) {
+export function MarkPaidDialog({ open, onClose, invoice }: { open: boolean; onClose: () => void; invoice: InvoiceDetail }) {
   const update = useUpdateInvoice()
   const [today] = useState(() => toISODate(new Date()))
   const [date, setDate] = useState(today)
-  const submit = () => {
+  const formId = useId()
+  const valid = !!date && date <= today
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault()
+    if (!valid || update.isPending) return
     // Noon local time keeps the calendar day stable across time zones.
     const paidAt = date === today ? new Date().toISOString() : new Date(`${date}T12:00:00`).toISOString()
     update.mutate({ id: invoice.id, patch: { status: 'paid', paidAt } }, { onSuccess: onClose })
@@ -35,17 +39,17 @@ function MarkPaidDialog({ open, onClose, invoice }: { open: boolean; onClose: ()
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" leftIcon={<Check />} loading={update.isPending} onClick={submit} disabled={!date || date > today}>
+          <Button variant="primary" type="submit" form={formId} leftIcon={<Check />} loading={update.isPending} disabled={!valid}>
             Mark as paid
           </Button>
         </>
       }
     >
-      <div className="p-5">
+      <form id={formId} onSubmit={submit} className="p-5" noValidate>
         <Field label="Payment received on" error={date > today ? 'Can’t be in the future' : undefined}>
           <Input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} data-autofocus />
         </Field>
-      </div>
+      </form>
     </Dialog>
   )
 }

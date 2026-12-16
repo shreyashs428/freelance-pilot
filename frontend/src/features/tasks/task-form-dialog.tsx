@@ -6,16 +6,19 @@ import { useProspects } from '@/features/prospects/hooks'
 import { PRIORITY_META, STATUS_META } from '@/lib/constants'
 import type { CreateDefaults } from '@/stores/ui'
 import { TASK_PRIORITIES, TASK_STATUSES, type RecurrenceInput, type TaskInput, type TaskPriority, type TaskStatus } from '@/types'
+import { parseEstimate } from './estimate'
 import { useCreateTask } from './hooks'
 import { RecurrencePicker } from './recurrence-picker'
 
-const empty = (d?: CreateDefaults): TaskInput & { tags: string[]; recurrence: RecurrenceInput | null } => ({
+type FormState = Omit<TaskInput, 'estimateMinutes'> & { estimate: string; tags: string[]; recurrence: RecurrenceInput | null }
+
+const empty = (d?: CreateDefaults): FormState => ({
   title: d?.title ?? '',
   description: '',
   status: d?.status ?? 'todo',
   priority: 'medium',
   dueDate: d?.dueDate ?? null,
-  estimateMinutes: null,
+  estimate: '',
   projectId: d?.projectId ?? null,
   prospectId: d?.prospectId ?? null,
   tags: [],
@@ -24,7 +27,7 @@ const empty = (d?: CreateDefaults): TaskInput & { tags: string[]; recurrence: Re
 
 export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onClose: () => void; defaults?: CreateDefaults }) {
   const [form, setForm] = useState(() => empty(defaults))
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<{ title?: string; estimate?: string }>({})
   const create = useCreateTask()
   const projects = useProjects()
   const prospects = useProspects()
@@ -32,7 +35,7 @@ export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onC
   useEffect(() => {
     if (open) {
       setForm(empty(defaults))
-      setError(null)
+      setErrors({})
     }
   }, [open, defaults])
 
@@ -40,12 +43,25 @@ export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onC
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!form.title.trim()) {
-      setError('Give the task a title')
-      return
-    }
+    const errs: typeof errors = {}
+    if (!form.title.trim()) errs.title = 'Give the task a title'
+    const estimate = parseEstimate(form.estimate)
+    if (!estimate.ok) errs.estimate = estimate.error
+    setErrors(errs)
+    if (!estimate.ok || errs.title) return
     create.mutate(
-      { ...form, title: form.title.trim(), description: form.description?.trim() || null },
+      {
+        title: form.title.trim(),
+        description: form.description?.trim() || null,
+        status: form.status,
+        priority: form.priority,
+        dueDate: form.dueDate,
+        estimateMinutes: estimate.value,
+        projectId: form.projectId,
+        prospectId: form.prospectId,
+        tags: form.tags,
+        recurrence: form.recurrence,
+      },
       { onSuccess: () => onClose() },
     )
   }
@@ -68,11 +84,11 @@ export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onC
       }
     >
       <form id="task-form" onSubmit={submit} className="grid gap-4 p-5 sm:grid-cols-2" noValidate>
-        <Field label="Title" required error={error} className="sm:col-span-2">
-          <Input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Send revised proposal to Acme" data-autofocus />
+        <Field label="Title" required error={errors.title} className="sm:col-span-2">
+          <Input value={form.title} onChange={(e) => set('title', e.target.value)} maxLength={300} placeholder="e.g. Send revised proposal to Acme" data-autofocus />
         </Field>
         <Field label="Description" className="sm:col-span-2">
-          <Textarea value={form.description ?? ''} onChange={(e) => set('description', e.target.value)} placeholder="Details, links, acceptance criteria…" rows={3} />
+          <Textarea value={form.description ?? ''} onChange={(e) => set('description', e.target.value)} maxLength={20000} placeholder="Details, links, acceptance criteria…" rows={3} />
         </Field>
         <Field label="Status">
           <Select value={form.status} onChange={(e) => set('status', e.target.value as TaskStatus)} options={TASK_STATUSES.map((s) => ({ value: s, label: STATUS_META[s].label }))} />
@@ -83,8 +99,8 @@ export function TaskFormDialog({ open, onClose, defaults }: { open: boolean; onC
         <Field label="Due date">
           <Input type="date" value={form.dueDate ?? ''} onChange={(e) => set('dueDate', e.target.value || null)} />
         </Field>
-        <Field label="Estimate (minutes)">
-          <Input type="number" min={0} step={15} inputMode="numeric" value={form.estimateMinutes ?? ''} onChange={(e) => set('estimateMinutes', e.target.value ? Number(e.target.value) : null)} placeholder="60" />
+        <Field label="Estimate (minutes)" error={errors.estimate}>
+          <Input type="number" min={0} max={100000} step={15} inputMode="numeric" value={form.estimate} onChange={(e) => set('estimate', e.target.value)} placeholder="60" />
         </Field>
         <Field label="Project">
           <Select value={form.projectId ?? ''} onChange={(e) => set('projectId', e.target.value || null)} placeholder="No project" options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))} />

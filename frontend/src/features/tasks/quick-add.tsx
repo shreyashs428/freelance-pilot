@@ -5,7 +5,7 @@ import { Kbd, Spinner } from '@/components/ui'
 import { PRIORITY_META } from '@/lib/constants'
 import { formatDue } from '@/lib/format'
 import { parseQuickAdd } from '@/lib/quick-add'
-import { cn } from '@/lib/utils'
+import { cn, isComposingKey } from '@/lib/utils'
 import type { ID, TaskStatus } from '@/types'
 import { useCreateTask } from './hooks'
 
@@ -17,14 +17,20 @@ export function QuickAdd({ defaults, className, placeholder }: { defaults?: { st
   const parsed = useMemo(() => parseQuickAdd(value), [value])
   const hasTokens = !!(parsed.priority || parsed.dueDate || parsed.tags.length)
 
+  // The text stays in the box until the server answers, so a second Enter meanwhile must not add it twice.
+  const inFlight = useRef(false)
   const submit = () => {
-    if (!parsed.title) return
+    if (!parsed.title || inFlight.current) return
+    inFlight.current = true
     create.mutate(
       { title: parsed.title, priority: parsed.priority, dueDate: parsed.dueDate ?? null, tags: parsed.tags, ...defaults },
       {
         onSuccess: () => {
           setValue('')
           inputRef.current?.focus()
+        },
+        onSettled: () => {
+          inFlight.current = false
         },
       },
     )
@@ -39,6 +45,7 @@ export function QuickAdd({ defaults, className, placeholder }: { defaults?: { st
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposingKey(e)) return
             if (e.key === 'Enter') {
               e.preventDefault()
               submit()
@@ -49,6 +56,7 @@ export function QuickAdd({ defaults, className, placeholder }: { defaults?: { st
           }}
           placeholder={placeholder ?? 'Add a task…  try “Send invoice !high @tomorrow #billing”'}
           aria-label="Quick add task. Use !priority, @date and #tag."
+          maxLength={300}
           className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-subtle"
         />
         {value && (

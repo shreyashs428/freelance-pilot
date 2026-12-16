@@ -662,3 +662,12 @@ No request or response shape changed. Client behaviour that relies on the contra
 - Every write and confirm tool the agent can run is listed in the web app's tool table with the caches it refreshes after a successful `tool_result`; `merge_prospects` was missing, so a merge done by the copilot left the merged-away prospect on screen. An AI-service test now checks the table against the tool registry.
 - Agent `remember` / `forget_memory` and knowledge-base edits refresh only the memory list and the index stats, not the whole `ai` cache scope, so they no longer regenerate the daily briefing (`POST /api/ai/briefing`, a rate-limited model call).
 - Stopping a timer at the end of a focus round that ended while the app was closed: `POST /api/time-entries/stop`, then `PATCH /api/time-entries/:id { endedAt }` with the moment the round ended.
+
+## Bug fixes: forms, validation and keyboard handling (Round 12)
+
+No request or response shape changed. Client behaviour that relies on the contract:
+
+- `PATCH /api/prospects/:id` from the edit dialog sends `probability` only when the user changed the field, so a stage change made there gets the new stage's default probability from the server (it used to resend the old value, so a lead moved to Won stayed at 10%). An emptied field sends the stage default (`lead 10, contacted 20, qualified 40, proposal 60, negotiation 80, won 100, lost 0`); the dev mock API now uses the same table.
+- The web app checks the documented limits before sending, instead of surfacing the `400` message: `estimateMinutes` a whole number 0–100,000, `probability` a whole number 0–100, invoice `discount` ≥ 0 and `clientEmail` a valid address, project `budget`/`hourlyRate` ≥ 0, and the text lengths (task title 300, prospect/project/document names 200, time-entry description 500, profile name 120).
+- `PATCH /api/tasks/:id` from the task drawer: unsaved title, description and estimate edits are sent when the drawer closes (Escape, the close button, a link or another task), not only on blur.
+- `POST /api/tasks/reorder` / `POST /api/prospects/reorder`: unchanged; the board keeps showing the dropped order until the optimistic cache update arrives.

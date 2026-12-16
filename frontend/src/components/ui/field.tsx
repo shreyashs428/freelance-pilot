@@ -5,6 +5,8 @@ interface FieldCtx {
   id: string
   describedBy?: string
   invalid: boolean
+  /** Exposed to assistive technology as `aria-required` (the visual asterisk is `aria-hidden`). */
+  required: boolean
 }
 
 const FieldContext = createContext<FieldCtx | null>(null)
@@ -29,7 +31,7 @@ export function Field({ label, hint, error, className, children, required, srOnl
   const errorId = error ? `${fieldId}-error` : undefined
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined
   return (
-    <FieldContext.Provider value={{ id: fieldId, describedBy, invalid: !!error }}>
+    <FieldContext.Provider value={{ id: fieldId, describedBy, invalid: !!error, required: !!required }}>
       <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
         {label && (
           <label htmlFor={fieldId} className={cn('text-[13px] font-medium text-fg', srOnlyLabel && 'sr-only')}>

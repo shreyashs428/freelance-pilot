@@ -17,7 +17,7 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { AnimatePresence, motion } from 'motion/react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 export interface KanbanColumn<C extends string> {
@@ -127,8 +127,14 @@ export function Kanban<T extends { id: string }, C extends string>({
   const [dragMap, setDragMap] = useState<ColumnMap<C> | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [recentlyDropped, setRecentlyDropped] = useState(false)
+  // The order a drop produced, shown until `items` (the parent's optimistic cache update, which arrives a
+  // tick later) or a short timeout takes over, so the card never flashes back into its old column.
+  const [dropped, setDropped] = useState<{ map: ColumnMap<C>; items: T[] } | null>(null)
+  const droppedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(droppedTimer.current), [])
   const originRef = useRef<C | null>(null)
-  const map = dragMap ?? derived
+  if (dropped && dropped.items !== items) setDropped(null)
+  const map = dragMap ?? (dropped && dropped.items === items ? dropped.map : null) ?? derived
   const colTitle = (c: C | null | undefined) => columns.find((x) => x.id === c)?.title ?? ''
 
   const sensors = useSensors(
@@ -193,6 +199,11 @@ export function Kanban<T extends { id: string }, C extends string>({
       if (newIndex >= 0 && oldIndex !== newIndex) next = { ...m, [to]: arrayMove(ids, oldIndex, newIndex) }
     }
     const changed = from !== to || next[to].join() !== derived[to].join()
+    if (changed) {
+      setDropped({ map: next, items })
+      clearTimeout(droppedTimer.current)
+      droppedTimer.current = setTimeout(() => setDropped(null), 2000)
+    }
     finish()
     if (changed) onMove({ item, from, to, next })
   }

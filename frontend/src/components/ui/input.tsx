@@ -17,6 +17,7 @@ export function Input({ className, leftIcon, rightSlot, inputSize = 'md', id, ..
       id={id ?? field?.id}
       aria-describedby={field?.describedBy}
       aria-invalid={field?.invalid || undefined}
+      aria-required={field?.required || undefined}
       className={cn(controlClasses, heights[inputSize], leftIcon && 'pl-9', rightSlot && 'pr-10', !leftIcon && !rightSlot && className)}
       {...props}
     />

@@ -1,10 +1,10 @@
 import { ArrowRightLeft, FileSignature, Mail, MessageSquare, Phone, StickyNote, Users } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Button, EmptyState, Textarea } from '@/components/ui'
 import { ACTIVITY_LABELS } from '@/lib/constants'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, isComposingKey } from '@/lib/utils'
 import type { Activity, ActivityType, ID } from '@/types'
 import { useAddActivity } from './hooks'
 
@@ -32,10 +32,21 @@ export function ActivityComposer({ prospectId }: { prospectId: ID }) {
   const [type, setType] = useState<ActivityType>('note')
   const [content, setContent] = useState('')
   const add = useAddActivity(prospectId)
+  // Ctrl/⌘+Enter bypasses the (disabled while saving) button, so guard against logging the same text twice.
+  const inFlight = useRef(false)
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!content.trim()) return
-    add.mutate({ type, content: content.trim() }, { onSuccess: () => setContent('') })
+    if (!content.trim() || inFlight.current) return
+    inFlight.current = true
+    add.mutate(
+      { type, content: content.trim() },
+      {
+        onSuccess: () => setContent(''),
+        onSettled: () => {
+          inFlight.current = false
+        },
+      },
+    )
   }
   return (
     <form onSubmit={submit} className="rounded-xl border border-border bg-surface-2/40 p-2 focus-within:border-accent/50">
@@ -63,7 +74,7 @@ export function ActivityComposer({ prospectId }: { prospectId: ID }) {
         value={content}
         onChange={(e) => setContent(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e)
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposingKey(e)) submit(e)
         }}
         placeholder={type === 'note' ? 'Write a note…' : `What happened on this ${ACTIVITY_LABELS[type].toLowerCase()}?`}
         aria-label="Activity details"

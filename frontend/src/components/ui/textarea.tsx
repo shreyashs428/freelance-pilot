@@ -28,6 +28,7 @@ export function Textarea({ className, autoGrow, maxHeight = 320, id, value, ref,
       id={id ?? field?.id}
       aria-describedby={field?.describedBy}
       aria-invalid={field?.invalid || undefined}
+      aria-required={field?.required || undefined}
       value={value}
       className={cn(controlClasses, 'min-h-20 resize-y py-2 leading-relaxed', autoGrow && 'resize-none overflow-y-auto', className)}
       {...props}

@@ -400,3 +400,46 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 426 passed (was 424), new `test_web_tool_meta_round11.py` (every write/confirm tool refreshes something in the web app; every tool has a label). Both fail on the previous commit.
 - Frontend: 222 passed (40 files; was 204), new `state-round11.test.tsx` (merge and dependency scopes, briefing not invalidated by memories or knowledge, no flash-back after a delete commits, undo-pending tasks hidden on the dashboard, prospect page, subtasks and calendar, optimistic tick on a prospect page, saving a view with no list cached, load errors on the follow-ups and projects pages, "couldn’t load" vs "not found" on a project page, a focus round that ended while closed stops its timer at the round's end, the focus view as a modal, the palette opening a running session) and `board-reorder.test.tsx` (`movedPositions`, task board and pipeline send only the moved card). 17 of the 18 new tests fail on the previous commit (the `404` "not found" case is a guard).
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings as before) clean; smoke run of backend + AI service with the demo user: single-card reorders with fractional positions (`2.5` between 2 and 3, `-1` into done with `completedAt` set, a lead at `-0.5` above the first) kept every other position; timer started, stopped, then `PATCH endedAt` back to one second after the start accepted; missing project `404`; view created and deleted; dashboard 200; AI health 200 (AI disabled without keys).
+
+## Round 12: Bug fixes 7/10 – forms, validation and keyboard handling
+
+### Found
+- Frontend task drawer (open from Round 11): title, description and estimate were saved only on blur, so text typed and then closed with Escape, the close button or a link (or a switch to another task) was lost; an emptied title also stayed blank on screen while the task kept its old title.
+- Frontend board (open from Round 11): a dropped card jumped back to its old column for a frame, because the board cleared its drag state at once while the parent's optimistic cache update arrives a tick later (`onMutate` awaits, and query observers are notified on a timer).
+- Frontend prospect edit dialog: it always resent the old `probability`, so moving a deal to another stage there kept the old value (a lead moved to Won stayed at 10% in the forecast); emptying the field ("use the stage default") did nothing, and a fractional value was sent and refused by the API. The dev mock API also used different stage defaults from the backend.
+- Frontend settings: the profile card reset itself whenever the user record changed and the billing card did the same, so saving the income goal or the other card wiped what was being typed in the profile or billing form.
+- Frontend manual time dialog: it stays mounted, so it reopened with the last entry's description and times (one click logged the same time again), an old error and the date it was first opened.
+- Frontend document editor: saving from the Preview tab with no content did nothing visible; the "Add some content" error lives under the editor, which the Preview tab hides.
+- Frontend template dialog: a template that failed to render showed a loading skeleton for ever, a failed template list said "No templates yet", and a remembered template that had since been deleted stayed selected.
+- Frontend quick-add and activity composer: the text stays in the box until the server answers and Enter (quick-add) or Ctrl/⌘+Enter (activity) was not blocked meanwhile, so a second press created the same task or logged the same activity twice.
+- Frontend keyboard and input methods: Enter that confirms a Japanese/Chinese/Korean composition added the half-typed task (quick-add), committed a half-typed tag (every tag field) or blurred the task title, and Escape that cancels a composition closed the whole dialog or drawer, losing the form.
+- Frontend `useFocusTrap`: Escape called the `onClose` of the render that opened the dialog, not the current one (a stale closure for any dialog whose close handler changes while it is open).
+- Frontend `Field required`: the asterisk is `aria-hidden` and the control had no `aria-required`, so screen readers never announced required fields.
+- Frontend project dialog: "Due date must be after the start date" was shown under (and marked invalid) the Name field; a negative budget or hourly rate was sent and refused by the API with a raw message.
+- Frontend task estimates (new-task dialog and drawer): fractional, negative or too-large estimates were sent and refused by the API with a raw toast ("estimateMinutes must be an integer number"), and the drawer kept showing the refused value as if saved.
+- Frontend invoice composer: a negative discount passed validation (the preview total went up) and a malformed client email was sent; both came back as raw API messages; line-item errors were not tied to their inputs or announced.
+- Frontend "Record payment" dialog: it was not a form, so Enter in the date field did nothing.
+
+### Fixed
+- Task drawer: `commitTitle` / `commitDescription` / `commitEstimate` (no duplicate sends via a sent-values ref) run on blur and are flushed on unmount; an emptied title is restored; the estimate is a controlled field with its own error.
+- `Kanban` keeps the dropped order (`dropped`) until `items` changes (the optimistic update or a rollback) or 2 s pass.
+- Prospect dialog sends `probability` only when changed, the stage default (`STAGE_PROBABILITY`, new in `lib/constants.ts`) when emptied, and checks it is a whole 0–100; the mock API uses the same table.
+- New `rebaseForm()` (`lib/form-sync.ts`): the profile and billing cards take new server values only for fields the user has not edited, and reset to the saved record after their own save.
+- The manual time dialog starts fresh (today via `useToday()`, 09:00–10:00, no text, no error) each time it opens.
+- The document editor switches to the Write tab when the content is invalid.
+- Template dialog: `LoadError` for a failed list or render; a pick that is no longer listed falls back to the first template.
+- Quick-add and the activity composer ignore a submit while their request is in flight (`inFlight` ref).
+- New `isComposingKey()` (`isComposing` or Safari's keyCode 229) guards Enter in quick-add, tag inputs, the task title, the activity composer and the copilot input, and Escape in every focus trap.
+- `useFocusTrap` reads the latest `onEscape` through a ref.
+- `Field` passes `required` through its context; `Input`, `Textarea` and `Select` set `aria-required`.
+- Project dialog: per-field errors (`dueDate`, `budget`, `hourlyRate`), `min` on the due date.
+- New `parseEstimate()` (`features/tasks/estimate.ts`) used by the new-task dialog and the drawer; `maxLength` on the text fields matches the API limits.
+- Invoice composer: discount must be 0 or more, client email checked; line errors carry `aria-invalid`/`aria-describedby` and `role="alert"`.
+- "Record payment" is a form with a submit button (Enter records the payment, guarded against invalid dates and a pending save).
+- Contract: a Round 12 section (probability only when changed, client-side limits, drawer flush on close); no shape changed.
+
+### Tests
+- Backend unit: 135 passed (22 suites; unchanged). Backend e2e: 181 passed (20 suites; unchanged). No backend code changed.
+- AI service: 426 passed (unchanged).
+- Frontend: 250 passed (42 files; was 222), new `forms-round12.test.tsx` (26: drawer saves on Escape and the close button without blur and only once, refused and emptied values, estimates in the dialog, prospect stage change/emptied/fractional probability, settings cards keep edits, manual time dialog reset, document preview error, template errors, double Enter / Ctrl+Enter, IME Enter and Escape, current Escape handler, `aria-required`, project date error placement, invoice discount and email, Enter records a payment) and `kanban-drop.test.tsx` (2: the dropped card stays in its new column until the items change, rollback and timeout). 24 of the 28 new tests fail on the previous commit (the others are a no-double-save guard, the timeout fallback and two pure helpers).
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 43 warnings; was 44) clean; smoke run of backend + AI service with the demo user: a lead moved to Won without `probability` got 100 (resending the old value, as the dialog used to, keeps it), `estimateMinutes: 7.5`, `probability: 33.5` and `discount: -50` answer `400` as the web app now checks first, a task PATCH with estimate 90 and a description saved, dashboard 200, AI health 200.
