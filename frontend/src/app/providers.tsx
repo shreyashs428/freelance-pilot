@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Toaster } from 'sonner'
 import { AI_DISABLED_STATUS } from '@/features/ai/hooks'
 import { configureApi } from '@/lib/api'
+import { endSession, installSessionSync } from '@/lib/session'
 import { queryClient } from '@/lib/query-client'
 import { qk } from '@/lib/query-keys'
 import { useAuthStore } from '@/stores/auth'
@@ -15,11 +16,11 @@ let configured = false
 function configureOnce() {
   if (configured) return
   configured = true
+  installSessionSync()
   configureApi({
     onUnauthorized: () => {
       if (!useAuthStore.getState().token) return
-      useAuthStore.getState().logout()
-      queryClient.clear()
+      endSession()
       const { pathname, search } = window.location
       const next = pathname.startsWith('/login') || pathname.startsWith('/register') ? '' : `?next=${encodeURIComponent(pathname + search)}`
       void router.navigate(`/login${next}`, { replace: true })

@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { ChevronsUpDown, Keyboard, LogOut, Moon, Settings, Sun } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, DropdownMenu } from '@/components/ui'
@@ -6,15 +5,12 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { resolveTheme, useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
-import { useChatStore } from '@/features/copilot/chat-store'
+import { endSession } from '@/lib/session'
 
 export function useLogout() {
-  const qc = useQueryClient()
   const navigate = useNavigate()
   return () => {
-    useChatStore.getState().reset()
-    useAuthStore.getState().logout()
-    qc.clear()
+    endSession()
     navigate('/login', { replace: true })
   }
 }

@@ -94,6 +94,8 @@ export class AccountService {
 
   /** "Sign out everywhere": invalidates every token, then returns a fresh one for this device. */
   async revokeSessions(user: User): Promise<AuthResponse> {
+    // Everyone trying the demo shares one account: one visitor must not sign all the others out.
+    if (user.email === DEMO_EMAIL) throw new ForbiddenException('The demo account is shared by everyone trying it, so its sessions cannot be signed out. Create your own account to try this.');
     const saved = await this.db.write(async (m) => {
       const u = await m.findOneOrFail(User, { where: { id: user.id } });
       u.sessionVersion = (Number(u.sessionVersion) || 0) + 1;

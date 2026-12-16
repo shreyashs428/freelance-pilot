@@ -4,6 +4,8 @@ import { api, ApiError, buildQuery, configureApi } from './api'
 
 const jsonResponse = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
+const USER = { id: 'u', name: 'A', email: 'a@a.a', hourlyRate: 0, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, monthlyIncomeGoal: null, createdAt: '' }
+
 describe('api layer', () => {
   const fetchMock = vi.fn<typeof fetch>()
   beforeEach(() => {
@@ -38,6 +40,7 @@ describe('api layer', () => {
     const onUnauthorized = vi.fn()
     const onAiDisabled = vi.fn()
     configureApi({ onUnauthorized, onAiDisabled })
+    useAuthStore.getState().setAuth('tok', USER)
     fetchMock.mockResolvedValueOnce(jsonResponse({ statusCode: 401, message: 'Unauthorized' }, 401))
     await expect(api.dashboard()).rejects.toBeInstanceOf(ApiError)
     expect(onUnauthorized).toHaveBeenCalledOnce()
@@ -47,6 +50,37 @@ describe('api layer', () => {
     expect(err).toBeInstanceOf(ApiError)
     expect((err as ApiError).isAiDisabled).toBe(true)
     expect(onAiDisabled).toHaveBeenCalledOnce()
+  })
+
+  it('does not sign out on a wrong current password (401 WRONG_PASSWORD)', async () => {
+    const onUnauthorized = vi.fn()
+    configureApi({ onUnauthorized })
+    useAuthStore.getState().setAuth('tok', USER)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ statusCode: 401, message: 'That is not your current password', error: 'WRONG_PASSWORD' }, 401))
+    const err = (await api.auth.changePassword({ currentPassword: 'nope', newPassword: 'longer-password-1' }).catch((e: unknown) => e)) as ApiError
+    expect(err.status).toBe(401)
+    expect(err.code).toBe('WRONG_PASSWORD')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('ignores a 401 for a request sent with a token that has since been replaced', async () => {
+    const onUnauthorized = vi.fn()
+    configureApi({ onUnauthorized })
+    useAuthStore.getState().setAuth('old-token', USER)
+    let reply!: (r: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (reply = resolve)))
+    const pending = api.dashboard().catch((e: unknown) => e)
+    // e.g. the password was changed meanwhile and the server issued a fresh token
+    useAuthStore.getState().setAuth('new-token', USER)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    reply(jsonResponse({ statusCode: 401, message: 'Unauthorized' }, 401))
+    expect(await pending).toBeInstanceOf(ApiError)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+
+    // The current token being refused still ends the session.
+    fetchMock.mockResolvedValueOnce(jsonResponse({ statusCode: 401, message: 'Unauthorized' }, 401))
+    await api.dashboard().catch(() => undefined)
+    expect(onUnauthorized).toHaveBeenCalledOnce()
   })
 
   it('normalises validation error arrays', async () => {

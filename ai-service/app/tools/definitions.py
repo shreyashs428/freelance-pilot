@@ -47,8 +47,15 @@ def _str(desc: str, *, nullable: bool = False, **kw: Any) -> dict[str, Any]:
     return {"type": ["string", "null"] if nullable else "string", "description": desc, **kw}
 
 
+#: Record ids are UUIDs. Anything a model passes as an id is put into a backend path (`/tasks/{id}`), so
+#: only plain id characters are accepted: ".", "/", "?", "#", "%" or spaces could reach another route
+#: (e.g. memoryId "." -> DELETE /ai/memories, which forgets everything; "../auth/me" -> the account).
+ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+
+
 def _id(what: str) -> dict[str, Any]:
-    return {"type": "string", "minLength": 1, "description": f"UUID of the {what}. Never invent one: get it from a list/search/get tool."}
+    return {"type": "string", "minLength": 1, "pattern": ID_PATTERN,
+            "description": f"UUID of the {what}. Never invent one: get it from a list/search/get tool."}
 
 
 def _enum(values: list[str], desc: str, *, nullable: bool = False) -> dict[str, Any]:
@@ -1277,7 +1284,7 @@ def build_tools() -> list[Tool]:
              _obj({"invoiceId": _id("invoice")}, ["invoiceId"]), delete_invoice, "confirm", "Preparing to delete the invoice…", "invoices", confirm_delete_invoice),
         Tool("bulk_update_tasks", "Apply the same change to several tasks at once, all or nothing (e.g. reschedule, reprioritise, close). The user is asked to confirm; just call it.",
              _obj({
-                 "taskIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 50, "description": "Task UUIDs from list_tasks."},
+                 "taskIds": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": ID_PATTERN}, "minItems": 1, "maxItems": 50, "description": "Task UUIDs from list_tasks."},
                  "changes": _obj({
                      "status": _enum(TASK_STATUS, "New status."),
                      "priority": _enum(TASK_PRIORITY, "New priority."),

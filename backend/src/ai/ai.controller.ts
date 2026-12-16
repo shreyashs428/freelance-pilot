@@ -104,13 +104,17 @@ export class AiController {
     return this.ai.ragStats(token);
   }
 
+  /** Counts against the AI budget: with a provider configured, search expands and reranks with the model. */
   @Post('rag/search')
+  @UseGuards(AiRateLimitGuard)
   @HttpCode(200)
   ragSearch(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: RagSearchDto) {
     return this.ai.ragSearch(user, token, dto);
   }
 
+  /** Counts against the AI budget: a full reindex re-embeds every chunk (a paid API with Gemini/Voyage). */
   @Post('rag/reindex')
+  @UseGuards(AiRateLimitGuard)
   @HttpCode(200)
   ragReindex(@AccessToken() token: string) {
     return this.ai.ragReindex(token);

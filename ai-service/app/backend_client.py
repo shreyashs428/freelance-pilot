@@ -88,6 +88,9 @@ class BackendClient:
         params: dict[str, Any] | None = None,
         json: Any = None,
     ) -> Any:
+        if any(seg in (".", "..") for seg in path.split("?", 1)[0].split("/")):
+            # httpx resolves dot segments, so "/tasks/../auth/me" would silently become "/auth/me".
+            raise BackendError(400, "Invalid record id.")
         url = f"{self.base_url}/{path.lstrip('/')}"
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         started = time.perf_counter()

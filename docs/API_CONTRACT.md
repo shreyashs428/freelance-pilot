@@ -89,7 +89,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 
 ### Health & auth
 - `GET /api/health` → `{ status: 'ok', ai: { enabled: boolean } }`
-- `POST /api/auth/register` `{ name, email, password (min 8) }` → `{ accessToken, user }`
+- `POST /api/auth/register` `{ name, email, password (min 8) }` → `{ accessToken, user }`. `409` when the address is the demo account's (`demo@freelancepilot.app`, any case), which is reserved.
 - `POST /api/auth/login` `{ email, password }` → `{ accessToken, user }`
 - `GET /api/auth/me` → `User`
 - `PATCH /api/auth/me` `{ name?, hourlyRate?, currency?, timezone?, businessName?, businessAddress?, taxId?, paymentInstructions?, defaultTaxRate? (0-100), paymentTermsDays? (int 0-365) }` → `User`
@@ -574,13 +574,13 @@ AccountExport {
 
 ### Routes
 - `POST /api/auth/password` `{ currentPassword (1-128), newPassword (8-128) }` → `{ accessToken, user }`. Every other session is signed out (the returned token is the only valid one). `401 WRONG_PASSWORD` for a wrong current password, `400` when the new password equals the old one, `403` for the demo account. Same rate limit as login.
-- `POST /api/auth/sessions/revoke` → `{ accessToken, user }`: signs out all other devices.
+- `POST /api/auth/sessions/revoke` → `{ accessToken, user }`: signs out all other devices. `403` for the demo account (it is shared by every visitor).
 - `GET /api/auth/export` → `AccountExport` with `Content-Disposition: attachment; filename="freelancepilot-export-YYYY-MM-DD.json"`.
 - `DELETE /api/auth/me` `{ password }` → `{ ok: true, ragPurged: boolean }`. Deletes the account and every row it owns (no tombstones kept) and asks the AI service to purge its search index (`ragPurged` false when the AI service was unreachable; the index is per user and is never served to anyone else). `401 WRONG_PASSWORD`, `403` for the demo account.
 - `GET /api/onboarding` → `Onboarding`; `PATCH /api/onboarding` `{ dismissed: boolean }` → `Onboarding`.
 - `GET /api/reports/timesheet?from=&to=&projectId=&prospectId=&billable=all|billable|non_billable` → `Timesheet`. Defaults to the current week (Monday start, user's timezone). Only finished entries count. `prospectId` matches projects of that client and tasks linked to it. `400` when `to < from` or the range is over 366 days; `404` for a project/client that isn't the user's.
 - `GET /api/reports/timesheet.csv` (same query) → `text/csv` with a BOM, `filename="timesheet-FROM-to-TO.csv"`. Columns: `Date, Project, Client, Task, Description, Hours, Billable, Rate (CUR), Amount (CUR), Invoice`, then a `Total` row.
-- **AI rate limit**: `POST /api/ai/chat`, `/ai/insights/prospect/:id`, `/ai/briefing`, `/ai/tasks/:id/breakdown`, `/ai/draft-email` and `/ai/proposals` allow `AI_RATE_LIMIT` (default 30) requests per minute per account. Responses carry `X-RateLimit-Remaining-AI`; above the limit → `429 { error: 'AI_RATE_LIMITED', message }` with `Retry-After` (seconds).
+- **AI rate limit**: `POST /api/ai/chat`, `/ai/insights/prospect/:id`, `/ai/briefing`, `/ai/tasks/:id/breakdown`, `/ai/draft-email`, `/ai/proposals`, `/ai/rag/search` and `/ai/rag/reindex` (Round 6) allow `AI_RATE_LIMIT` (default 30) requests per minute per account. Responses carry `X-RateLimit-Remaining-AI`; above the limit → `429 { error: 'AI_RATE_LIMITED', message }` with `Retry-After` (seconds).
 - `TRUST_PROXY` (default `loopback`) sets Express `trust proxy`, so per-IP limits see real client addresses behind a reverse proxy.
 
 ### AI service
@@ -595,3 +595,11 @@ AccountExport {
 - Settings: Account & security (change password with a strength meter, sign out other devices, export all data, delete account behind typing DELETE + password), Monthly income goal (`/settings#goal` focuses it), Getting started toggle.
 - Long lists (prospects table, invoices, knowledge) render 50–100 rows at a time with "Show more" / "Show all".
 - Screen readers hear the new page title after each navigation; the built `index.html` carries a Content-Security-Policy meta tag (script hashes computed at build time; set `VITE_CSP=off` to skip it).
+
+## Bug fixes: auth, sessions and isolation (Round 6)
+
+- `POST /api/auth/register` → `409` for the reserved demo address; `POST /api/auth/sessions/revoke` → `403` for the demo account.
+- `POST /api/ai/rag/search` and `POST /api/ai/rag/reindex` count against the per-account AI rate limit (`429 AI_RATE_LIMITED`).
+- Agent tools: every record id argument (`…Id`, `taskIds[]`) must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; anything else fails validation (`has an invalid format`) before a backend call. The AI service's backend client also refuses any path with a `.` or `..` segment.
+- `POST /v1/rag/purge` waits for a sync of the same user that is already running, so a purge can't be undone by it.
+- Frontend: a `401` signs the tab out only when it was answered to the token currently in use and isn't `WRONG_PASSWORD` (wrong current password now shows an inline error). Signing out (or the account changing, also from another tab) sends pending undoable deletes first and clears the copilot conversation, the focus session, open dialogs and the query cache. Tabs follow sign-in, sign-out and new tokens written by other tabs of the same browser.

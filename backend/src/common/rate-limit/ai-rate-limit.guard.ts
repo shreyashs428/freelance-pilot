@@ -5,8 +5,9 @@ import type { AuthedRequest } from '../types';
 import { RateWindow } from './rate-window';
 
 /**
- * Per-user budget for routes that call a language model (chat, insights, briefing, breakdown,
- * email drafts, proposals): AI_RATE_LIMIT requests per minute per account, shared by all of them.
+ * Per-user budget for routes that call a language model or a paid embedding API (chat, insights,
+ * briefing, breakdown, email drafts, proposals, knowledge search and reindex): AI_RATE_LIMIT
+ * requests per minute per account, shared by all of them.
  * Runs after the global JWT guard, so the key is the user id rather than an IP address.
  */
 @Injectable()

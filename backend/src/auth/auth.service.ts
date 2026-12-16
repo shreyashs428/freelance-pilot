@@ -5,6 +5,7 @@ import { DbService } from '../common/database/db.service';
 import { AppConfig } from '../config/app-config';
 import { RagSyncService } from '../ai/rag-sync.service';
 import { SeedService } from '../database/seed.service';
+import { DEMO_EMAIL } from '../database/seed/demo-data';
 import { cleanText } from '../common/utils/text';
 import { User } from '../users/user.entity';
 import { normalizeEmail, UsersService, type UserView } from '../users/users.service';
@@ -37,6 +38,9 @@ export class AuthService {
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
     const email = normalizeEmail(dto.email);
+    // The demo account is created (and wiped, and handed to every visitor) by POST /auth/demo:
+    // nobody may own that address, or their data would be reset and shared.
+    if (email === DEMO_EMAIL) throw new ConflictException('This email address is reserved for the demo account');
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST);
     const user = await this.db.write(async (m) => {
       if (await m.findOne(User, { where: { email } })) throw new ConflictException('An account with this email already exists');

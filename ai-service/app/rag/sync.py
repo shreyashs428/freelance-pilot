@@ -104,6 +104,11 @@ class SyncManager:
     def mark_dirty(self, user_id: str) -> None:
         self._dirty.add(user_id)
 
+    def forget(self, user_id: str) -> None:
+        """Drops the in-memory sync state of a purged user (the lock itself stays: a waiter may hold it)."""
+        self._dirty.discard(user_id)
+        self._last.pop(user_id, None)
+
     def due(self, user_id: str) -> bool:
         return user_id in self._dirty or (time.monotonic() - self._last.get(user_id, -1e9)) >= self.throttle
 

@@ -210,7 +210,10 @@ export async function rawRequest(method: string, path: string, opts: RequestOpti
 
   if (!res.ok) {
     const error = await toApiError(res)
-    if (res.status === 401 && auth) handlers.onUnauthorized?.()
+    // A 401 only ends the session when it is about the session: not a wrong current password
+    // (WRONG_PASSWORD on password change / account deletion), and not a reply to a request sent with
+    // a token that has since been replaced (e.g. by a password change in this or another tab).
+    if (res.status === 401 && auth && token && token === getToken() && error.code !== 'WRONG_PASSWORD') handlers.onUnauthorized?.()
     if (error.isAiDisabled) handlers.onAiDisabled?.()
     throw error
   }

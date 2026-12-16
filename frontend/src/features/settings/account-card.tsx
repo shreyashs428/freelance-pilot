@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { Download, KeyRound, LogOut, ShieldCheck, Trash2 } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -8,6 +8,7 @@ import { downloadBlob } from '@/features/import-export/hooks'
 import { api, ApiError } from '@/lib/api'
 import { toastError } from '@/lib/optimistic'
 import { DEMO_EMAIL, passwordStrength } from '@/lib/password'
+import { endSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
@@ -38,8 +39,6 @@ const EMPTY: PwForm = { current: '', next: '', confirm: '' }
 export function AccountCard() {
   const user = useAuthStore((s) => s.user)
   const setAuth = useAuthStore((s) => s.setAuth)
-  const logout = useAuthStore((s) => s.logout)
-  const qc = useQueryClient()
   const navigate = useNavigate()
   const [form, setForm] = useState<PwForm>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof PwForm, string>>>({})
@@ -101,7 +100,7 @@ export function AccountCard() {
       <div className="space-y-5 px-4 pb-4 sm:px-5 sm:pb-5">
         {isDemo && (
           <p className="rounded-lg bg-surface-2/70 px-3 py-2 text-xs text-fg-muted">
-            You are using the demo account, which resets itself. Its password cannot be changed and it cannot be deleted; export still works.
+            You are using the demo account, which resets itself. Its password cannot be changed, its sessions cannot be signed out and it cannot be deleted; export still works.
           </p>
         )}
         <form onSubmit={onSubmit} className="space-y-3" noValidate aria-label="Change password">
@@ -133,7 +132,7 @@ export function AccountCard() {
           <div className="space-y-1.5">
             <p className="text-[13px] font-medium">Other devices</p>
             <p className="text-xs text-fg-subtle">Signs out every other browser. You stay signed in here.</p>
-            <Button size="sm" variant="secondary" leftIcon={<LogOut />} loading={revoke.isPending} onClick={() => revoke.mutate()}>
+            <Button size="sm" variant="secondary" leftIcon={<LogOut />} loading={revoke.isPending} disabled={isDemo} onClick={() => revoke.mutate()}>
               Sign out other devices
             </Button>
           </div>
@@ -159,8 +158,7 @@ export function AccountCard() {
         onClose={() => setDeleteOpen(false)}
         onDeleted={() => {
           setDeleteOpen(false)
-          qc.clear()
-          logout()
+          endSession()
           toast.success('Your account has been deleted')
           navigate('/login', { replace: true })
         }}

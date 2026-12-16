@@ -171,3 +171,33 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 368 passed (was 356), incl. RAG purge isolation, 413 for oversized and chunked bodies, security headers, the timesheet tool, the dashboard goal summary and selector routing.
 - Frontend: 171 passed (32 files; was 145), incl. password strength, goal parsing and bar segments, timesheet ranges, the progressive list, the CSP plugin, the route announcer, mock-API flows for password change, export, account deletion, the income goal, the getting-started checklist and the timesheet (URL filters and CSV), and the accessibility audit across all 19 smoke-tested routes.
 - `npm run lint`, `npm run build` (backend, frontend; no chunk-size warning) and `npx oxlint` (0 errors, 45 warnings as before) clean; smoke run of backend + AI service with the demo user exercised the dashboard goal, onboarding, timesheet JSON and CSV, export, the demo password guard, the AI rate-limit header, the AI service's headers and 413, and with a new account the password change (old token 401), deletion with `ragPurged: true` and the token rejected afterwards.
+
+## Round 6: Bug fixes 1/10 – auth, sessions and data isolation
+
+### Found
+- Frontend: a wrong current password on password change or account deletion (`401 WRONG_PASSWORD`) went through the global 401 handler and signed the user out instead of showing "not your current password".
+- Backend: `POST /auth/sessions/revoke` was not guarded for the shared demo account, so any demo visitor could sign out every other visitor at once.
+- Backend: anyone could register the reserved demo address (any case); the next `POST /auth/demo` then reset that person's data and handed their session to every demo visitor, and the demo guards locked the owner out of password change and deletion.
+- AI service: agent tool ids were put into backend paths unchecked; `forget_memory` with id `.` became `DELETE /ai/memories` (wipes every memory, no confirmation) and `update_prospect` with `../auth/me` became `PATCH /auth/me`.
+- Frontend: user-scoped client state (copilot conversation, persisted focus session with its task title, open task drawer or create dialog) survived a sign-out by 401 or account deletion, and a sign-in as another account in the same tab showed it to the next user.
+- Frontend: deletes still in their 5-second undo window were sent after sign-out, either without a token (lost) or with the next account's token.
+- Backend: `/ai/rag/search` (model query expansion and rerank) and `/ai/rag/reindex` (paid re-embedding of everything) bypassed the per-account AI rate limit.
+- AI service: an account purge racing an in-flight RAG sync was undone; the sync wrote the deleted account's chunks back into the index after the purge.
+- Frontend: a 401 for a request sent with a token that had just been replaced (password change, sign out other devices) signed the fresh session out, and other tabs of the same browser kept the revoked token in memory, got 401, signed out and wrote `token: null` to storage, signing out the tab that made the change on its next reload.
+
+### Fixed
+- `lib/api.ts`: a 401 calls the sign-out handler only when it answers the token currently in use and is not `WRONG_PASSWORD`.
+- `AccountService.revokeSessions` returns `403` for the demo account; the Settings button is disabled there and the demo notice says so.
+- `AuthService.register` returns `409` for the reserved demo address after email normalisation (the dev mock API does the same).
+- Tool schemas: every id argument and `taskIds[]` item must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; `BackendClient.request` also refuses any path with a `.` or `..` segment.
+- New `lib/session.ts`: `endSession()` and `clearUserScopedState()` reset the chat store, focus session, open dialogs and query cache, used by sign-out, the 401 handler and account deletion, and a store subscription clears the same whenever the signed-in account changes.
+- `endSession()` flushes pending undoable deletes with `keepalive` before the token is dropped, so they go out with the token they were made with.
+- `AiRateLimitGuard` added to `POST /ai/rag/search` and `POST /ai/rag/reindex`.
+- `RagService.purge` takes the per-user sync lock before clearing the store and the new `SyncManager.forget` drops the user's sync bookkeeping.
+- `installSessionSync()` (wired in the app shell) follows other tabs through `storage` events: a new token for the same account is picked up without losing state, a sign-out or account switch signs this tab out (after flushing its pending deletes) and clears the previous account's state.
+
+### Tests
+- Backend unit: 124 passed (22 suites; unchanged). Backend e2e: 155 passed (16 suites; was 151), new `security.e2e-spec.ts` (reserved demo address in any case, demo revoke `403` with both demo tokens still valid, revoke for a normal account, knowledge search and reindex counted by the AI rate limit per account).
+- AI service: 387 passed (was 368), new `test_isolation_round6.py` (dot, path, query and encoded ids refused for `forget_memory` with no backend call, path ids on update, complete and get tools, real UUIDs still accepted, `BackendClient` dot-segment guard, purge during a running sync).
+- Frontend: 178 passed (33 files; was 171): `WRONG_PASSWORD` and stale-token 401s don't sign out, pending deletes sent with the old token and `keepalive` on sign-out, user state cleared on sign-out and on an account switch, new token from another tab picked up, sign-out and account switch in another tab followed.
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 45 warnings as before) clean; smoke run of backend + AI service with the demo user: dashboard 200, demo revoke `403` with the token still valid, registering ` Demo@FreelancePilot.app ` `409`, knowledge search showing `X-RateLimit-Remaining-AI: 29`, a malformed task id `404`.

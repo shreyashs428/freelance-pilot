@@ -43,6 +43,7 @@ import type {
 } from '@/types'
 import { PROSPECT_STAGES } from '@/types'
 import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
+import { DEMO_EMAIL } from '@/lib/password'
 import { describeRecurrence, nextOccurrence, normalizeRecurrence } from '@/lib/recurrence'
 import { DEMO_BILLING, iso, isoDate, seed, type DocRow, type InvoiceRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
 
@@ -892,6 +893,8 @@ const authResponse = () => json({ accessToken: TOKEN, user: db.user })
 on('GET', '/health', () => json({ status: 'ok', ai: { enabled: AI_ENABLED } }))
 on('POST', '/auth/login', ({ body }) => (body.password === 'wrong' ? error(401, 'Invalid email or password') : authResponse()))
 on('POST', '/auth/register', ({ body }) => {
+  // Like the backend: the shared demo account's address can't be registered.
+  if (String(body.email ?? '').trim().toLowerCase() === DEMO_EMAIL) return error(409, 'This email address is reserved for the demo account', 'Conflict')
   db = seed()
   db.user = { ...db.user, name: String(body.name), email: String(body.email) }
   save()

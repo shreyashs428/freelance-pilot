@@ -140,8 +140,12 @@ class RagService:
             task.cancel()
             with contextlib.suppress(BaseException):
                 await task
-        chunks = self.store.count_chunks(uid)
-        self.store.clear_user(uid)
+        # A sync already running (a lazy one before a search, or a forced one) holds the user's lock
+        # and would write the corpus back after we cleared it: wait for it, then clear.
+        async with self.sync_manager.lock(uid):
+            chunks = self.store.count_chunks(uid)
+            self.store.clear_user(uid)
+            self.sync_manager.forget(uid)
         self.results_cache.clear_user(uid)
         self._users = {k: v for k, v in self._users.items() if v[0] != uid}
         log.info("purged the retrieval index of user %s (%d chunks)", uid[:8], chunks)
