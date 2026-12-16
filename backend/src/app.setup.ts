@@ -30,6 +30,12 @@ export function configureApp(app: INestApplication): INestApplication {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
+  // API responses carry private business data: never let a browser or proxy cache them.
+  // (Handlers that stream, such as the AI chat, still set their own Cache-Control.)
+  app.use((_req: unknown, res: { setHeader(name: string, value: string): void }, next: () => void) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.enableCors({
     origin: config.corsOrigins,
     credentials: true,

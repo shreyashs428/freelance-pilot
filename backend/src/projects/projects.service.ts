@@ -7,6 +7,7 @@ import type { ProjectStatus } from '../common/enums';
 import type { OkResponse } from '../common/types';
 import { idsOf, orderCase } from '../common/utils/sql';
 import { cleanText } from '../common/utils/text';
+import { Invoice } from '../invoices/invoice.entity';
 import { KnowledgeDoc } from '../knowledge/knowledge-doc.entity';
 import { addTombstones } from '../knowledge/tombstones';
 import { Prospect } from '../prospects/prospect.entity';
@@ -174,6 +175,7 @@ export class ProjectsService {
       await m.update(Task, { userId: user.id, projectId: p.id }, { projectId: null, updatedAt: now });
       await m.update(KnowledgeDoc, { userId: user.id, projectId: p.id }, { projectId: null, updatedAt: now });
       await m.update(TimeEntry, { userId: user.id, projectId: p.id }, { projectId: null });
+      await m.update(Invoice, { userId: user.id, projectId: p.id }, { projectId: null });
       await m.delete(Project, { userId: user.id, id: p.id });
       await addTombstones(m, user.id, 'project', [p.id]);
     });

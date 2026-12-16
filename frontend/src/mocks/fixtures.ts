@@ -4,6 +4,9 @@ import type {
   Conversation,
   ChatMessage,
   FollowUp,
+  InvoiceItem,
+  InvoiceStatus,
+  Invoice,
   KnowledgeDoc,
   Project,
   Prospect,
@@ -13,6 +16,15 @@ import type {
 } from '@/types'
 
 const DAY = 86_400_000
+
+export const DEMO_BILLING = {
+  businessName: 'Rivera Digital Studio',
+  businessAddress: '221 Market Street, Suite 400\nSan Francisco, CA 94105\nUnited States',
+  taxId: null,
+  paymentInstructions: 'Bank transfer to Rivera Digital Studio\nIBAN on request · Please quote the invoice number',
+  defaultTaxRate: 0,
+  paymentTermsDays: 14,
+} satisfies Partial<User>
 const now = () => Date.now()
 export const iso = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
 export const isoDate = (offsetDays = 0) => {
@@ -28,7 +40,8 @@ const at = (offsetDays: number, hour: number, minute = 0) => {
 export type TaskRow = Omit<Task, 'projectName' | 'prospectName' | 'subtaskCount' | 'subtaskDoneCount' | 'trackedMinutes'>
 export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskCount'>
 export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes'>
-export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes'>
+export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes' | 'invoiceNumber'> & { invoiceItemId?: string | null }
+export type InvoiceRow = Omit<Invoice, 'status' | 'projectName' | 'amountDue' | 'daysOverdue' | 'itemCount' | 'billedMinutes'> & { status: InvoiceStatus; items: InvoiceItem[] }
 export type FollowUpRow = Omit<FollowUp, 'prospectName'>
 export type DocRow = Omit<KnowledgeDoc, 'prospectName' | 'projectName' | 'wordCount'>
 
@@ -41,6 +54,7 @@ export interface MockDb {
   projects: ProjectRow[]
   time: TimeRow[]
   docs: DocRow[]
+  invoices: InvoiceRow[]
   conversations: Conversation[]
   messages: ChatMessage[]
   lastSyncedAt: string
@@ -48,7 +62,16 @@ export interface MockDb {
 
 export function seed(): MockDb {
   const created = iso(-60 * DAY)
-  const user: User = { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', createdAt: created }
+  const user: User = {
+    id: 'u1',
+    name: 'Alex Rivera',
+    email: 'demo@freelancepilot.app',
+    hourlyRate: 95,
+    currency: 'USD',
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    ...DEMO_BILLING,
+    createdAt: created,
+  }
 
   const p = (id: string, name: string, company: string | null, stage: Prospect['stage'], value: number, probability: number, source: Prospect['source'], extra: Partial<ProspectRow> = {}): ProspectRow => ({
     id, name, company, email: `${name.split(' ')[0].toLowerCase()}@${(company ?? 'mail').toLowerCase().replace(/[^a-z]/g, '')}.com`, phone: null, website: company ? `https://${company.toLowerCase().replace(/[^a-z]/g, '')}.com` : null,
@@ -122,7 +145,7 @@ export function seed(): MockDb {
     for (let s = 0; s < sessions; s++) {
       const start = new Date(at(-d, 9 + s * 4))
       const mins = 60 + ((d * 37 + s * 23) % 150)
-      time.push({ id: `te${ti++}`, description: s ? 'Client call + notes' : 'Chart components', taskId: s ? null : 't3', projectId: 'pr1', startedAt: start.toISOString(), endedAt: new Date(start.getTime() + mins * 60_000).toISOString(), billable: d % 4 !== 1, createdAt: start.toISOString() })
+      time.push({ id: `te${ti++}`, description: s ? 'Client call + notes' : 'Chart components', taskId: s ? null : 't3', projectId: 'pr1', startedAt: start.toISOString(), endedAt: new Date(start.getTime() + mins * 60_000).toISOString(), billable: d % 4 !== 1, invoiceId: null, createdAt: start.toISOString() })
     }
   }
 
@@ -149,5 +172,27 @@ export function seed(): MockDb {
     },
   ]
 
-  return { user, tasks, prospects, activities, followUps, projects, time, docs, conversations, messages, lastSyncedAt: iso(-3600_000) }
+  // Invoices: two paid, one overdue, one sent, one draft (the draft bills nothing yet; this week's time stays unbilled).
+  const inv = (id: string, number: string, status: InvoiceStatus, prospectId: string, projectId: string | null, issueOffset: number, terms: number, lines: [string, number, number][], extra: Partial<InvoiceRow> = {}): InvoiceRow => {
+    const prospect = prospects.find((x) => x.id === prospectId)!
+    const items: InvoiceItem[] = lines.map(([description, quantity, unitPrice], i) => ({ id: `${id}_l${i}`, description, quantity, unitPrice, amount: Math.round(quantity * unitPrice * 100) / 100, source: 'manual', minutes: null }))
+    const subtotal = Math.round(items.reduce((s, l) => s + l.amount, 0) * 100) / 100
+    const taxRate = extra.taxRate ?? 0
+    const taxAmount = Math.round(subtotal * taxRate) / 100
+    return {
+      id, number, status, prospectId, projectId, clientName: prospect.name, clientCompany: prospect.company, clientEmail: prospect.email, clientAddress: null,
+      issueDate: isoDate(issueOffset), dueDate: isoDate(issueOffset + terms), currency: 'USD', taxRate, discount: 0, subtotal, taxAmount, total: Math.round((subtotal + taxAmount) * 100) / 100, notes: 'Thank you for your business!',
+      sentAt: status === 'draft' ? null : iso(issueOffset * DAY), paidAt: status === 'paid' ? iso((issueOffset + terms - 3) * DAY) : null, createdAt: iso(issueOffset * DAY), updatedAt: iso(issueOffset * DAY), items, ...extra,
+    }
+  }
+  const year = new Date().getFullYear()
+  const invoices: InvoiceRow[] = [
+    inv('i1', `INV-${year}-0001`, 'paid', 'p6', 'pr1', -60, 14, [['Milestone 1: design system & audit', 1, 4500]]),
+    inv('i2', `INV-${year}-0002`, 'paid', 'p6', 'pr1', -32, 14, [['Milestone 2: dashboard shell', 1, 3800], ['Extra QA round', 6, 110]]),
+    inv('i3', `INV-${year}-0003`, 'sent', 'p1', 'pr2', -21, 14, [['Discovery sprint deposit (50%)', 1, 2000]]),
+    inv('i4', `INV-${year}-0004`, 'sent', 'p6', 'pr1', -5, 14, [['Chart components', 12.5, 110], ['Client workshops', 4, 110]], { taxRate: 8.5 }),
+    inv('i5', `INV-${year}-0005`, 'draft', 'p9', null, 0, 14, [['Customer portal: discovery workshop', 1, 1200]]),
+  ]
+
+  return { user, tasks, prospects, activities, followUps, projects, time, docs, invoices, conversations, messages, lastSyncedAt: iso(-3600_000) }
 }

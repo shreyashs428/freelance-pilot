@@ -1,4 +1,4 @@
-import type { FollowUpStatusFilter, ID, KnowledgeFilters, ProjectStatus, ProspectFilters, TaskFilters, TimeEntryFilters } from '@/types'
+import type { FollowUpStatusFilter, ID, InvoiceFilters, UnbilledFilters, KnowledgeFilters, ProjectStatus, ProspectFilters, TaskFilters, TimeEntryFilters } from '@/types'
 
 /** Centralised TanStack Query keys. Top-level segment = invalidation scope. */
 export const qk = {
@@ -13,6 +13,10 @@ export const qk = {
   project: (id: ID) => ['project', id] as const,
   timeEntries: (f: TimeEntryFilters = {}) => ['time-entries', f] as const,
   timer: ['timer'] as const,
+  invoices: (f: InvoiceFilters = {}) => ['invoices', f] as const,
+  invoice: (id: ID) => ['invoice', id] as const,
+  invoiceSummary: ['invoices', 'summary'] as const,
+  unbilled: (f: UnbilledFilters = {}) => ['unbilled', f] as const,
   search: (q: string) => ['search', q] as const,
   knowledge: (f: KnowledgeFilters = {}) => ['knowledge', f] as const,
   knowledgeDoc: (id: ID) => ['knowledge-doc', id] as const,
@@ -37,13 +41,17 @@ export type Scope =
   | 'knowledge'
   | 'knowledge-doc'
   | 'search'
+  | 'invoices'
+  | 'invoice'
+  | 'unbilled'
 
 export const SCOPES = {
   tasks: ['tasks', 'task', 'dashboard', 'projects', 'project', 'prospect', 'search'],
-  prospects: ['prospects', 'prospect', 'dashboard', 'search'],
+  prospects: ['prospects', 'prospect', 'dashboard', 'search', 'invoices', 'invoice'],
   activities: ['prospect', 'prospects', 'dashboard'],
   followUps: ['follow-ups', 'prospect', 'prospects', 'dashboard'],
-  projects: ['projects', 'project', 'dashboard', 'prospect', 'search'],
-  time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project'],
+  projects: ['projects', 'project', 'dashboard', 'prospect', 'search', 'invoices', 'invoice', 'unbilled'],
+  time: ['timer', 'time-entries', 'dashboard', 'tasks', 'task', 'projects', 'project', 'unbilled', 'invoices'],
+  invoices: ['invoices', 'invoice', 'unbilled', 'time-entries', 'dashboard'],
   knowledge: ['knowledge', 'knowledge-doc', 'ai'],
 } satisfies Record<string, Scope[] | string[]>

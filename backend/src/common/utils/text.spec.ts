@@ -50,7 +50,10 @@ describe('text utilities', () => {
   });
 
   it('rounds money and builds CASE ordering', () => {
-    expect(round2(1.005 * 100 / 100)).toBeCloseTo(1, 2);
+    expect(round2(1.005)).toBe(1.01); // half-up, no float artefact (1.005 * 100 = 100.49999…)
+    expect(round2(1.5 * 99.99)).toBe(149.99);
+    expect(round2(-2.675)).toBe(-2.68);
+    expect(round2(0.1 + 0.2)).toBe(0.3);
     expect(round2(690.8333)).toBe(690.83);
     expect(orderCase('t.status', ['todo', 'done'])).toContain("WHEN 'todo' THEN 0");
   });

@@ -14,12 +14,15 @@ export function ChartTooltip({
   label,
   format,
   labelFormat,
+  showNames,
 }: {
   active?: boolean
   payload?: Payload[]
   label?: string | number
   format: (v: number) => ReactNode
   labelFormat?: (l: string) => ReactNode
+  /** Prefix each value with its series name (for multi-series charts). */
+  showNames?: boolean
 }) {
   if (!active || !payload?.length) return null
   return (
@@ -28,6 +31,7 @@ export function ChartTooltip({
       {payload.map((p, i) => (
         <div key={i} className="flex items-center gap-2 text-fg-muted">
           <span className="size-2 rounded-full" style={{ background: p.color }} />
+          {showNames && p.name !== undefined && <span>{p.name}</span>}
           <span className="font-semibold tabular text-fg">{format(Number(p.value ?? 0))}</span>
         </div>
       ))}

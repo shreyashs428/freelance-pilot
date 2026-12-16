@@ -11,6 +11,12 @@ export interface UserView {
   currency: string;
   timezone: string;
   createdAt: string;
+  businessName: string | null;
+  businessAddress: string | null;
+  taxId: string | null;
+  paymentInstructions: string | null;
+  defaultTaxRate: number;
+  paymentTermsDays: number;
 }
 
 export function normalizeEmail(email: string): string {
@@ -38,6 +44,12 @@ export class UsersService {
       currency: u.currency,
       timezone: u.timezone,
       createdAt: u.createdAt,
+      businessName: u.businessName ?? null,
+      businessAddress: u.businessAddress ?? null,
+      taxId: u.taxId ?? null,
+      paymentInstructions: u.paymentInstructions ?? null,
+      defaultTaxRate: Number(u.defaultTaxRate ?? 0),
+      paymentTermsDays: Number(u.paymentTermsDays ?? 14),
     };
   }
 }

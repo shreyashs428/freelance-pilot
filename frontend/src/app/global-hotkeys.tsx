@@ -30,6 +30,7 @@ export function GlobalHotkeys() {
     'g j': () => navigate('/projects'),
     'g i': () => navigate('/time'),
     'g k': () => navigate('/knowledge'),
+    'g b': () => navigate('/invoices'),
     'g c': () => ai && navigate('/copilot'),
     'g s': () => navigate('/settings'),
     n: () => ui().openCreate('task'),

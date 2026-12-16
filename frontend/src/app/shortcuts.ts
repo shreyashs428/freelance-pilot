@@ -19,6 +19,7 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
       { keys: ['G', 'F'], label: 'Go to follow-ups' },
       { keys: ['G', 'J'], label: 'Go to projects' },
       { keys: ['G', 'I'], label: 'Go to time tracking' },
+      { keys: ['G', 'B'], label: 'Go to invoices' },
       { keys: ['G', 'K'], label: 'Go to knowledge base' },
       { keys: ['G', 'C'], label: 'Go to copilot', ai: true },
       { keys: ['G', 'S'], label: 'Go to settings' },

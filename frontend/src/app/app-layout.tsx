@@ -56,9 +56,13 @@ export function AppLayout() {
       >
         Skip to content
       </a>
-      <Sidebar />
+      <div className="contents print:hidden">
+        <Sidebar />
+      </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
+        <div className="contents print:hidden">
+          <Topbar />
+        </div>
         <main id="main" className="relative min-w-0 flex-1" tabIndex={-1}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
@@ -72,15 +76,17 @@ export function AppLayout() {
           </AnimatePresence>
         </main>
       </div>
-      <MobileBottomBar />
-      <MobileNavDrawer />
+      <div className="contents print:hidden">
+        <MobileBottomBar />
+        <MobileNavDrawer />
+        <CopilotLauncher />
+        <CopilotPanel />
+        <BurstLayer />
+      </div>
       <CommandPalette />
       <ShortcutsDialog />
       <TaskDrawer />
       <GlobalCreateDialogs />
-      <CopilotLauncher />
-      <CopilotPanel />
-      <BurstLayer />
       <GlobalHotkeys />
     </div>
   )

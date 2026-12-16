@@ -34,4 +34,27 @@ describe('demo data', () => {
     expect(d.timeEntries.every((e) => e.endedAt && e.startedAt && e.endedAt > e.startedAt)).toBe(true);
     expect(d.docs.every((doc) => (doc.content ?? '').split(/\s+/).length > 150)).toBe(true);
   });
+
+  it('has invoices in every state with consistent numbers, totals and billed time', () => {
+    const statuses = new Set(d.invoices.map((v) => v.status));
+    expect([...statuses].sort()).toEqual(['draft', 'paid', 'sent']);
+    const numbers = d.invoices.map((v) => v.number!);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    expect(numbers.every((n) => /^INV-\d{4}-\d{4}$/.test(n))).toBe(true);
+    for (const inv of d.invoices) {
+      const items = d.invoiceItems.filter((i) => i.invoiceId === inv.id);
+      expect(items.length).toBeGreaterThan(0);
+      expect(inv.total).toBeCloseTo(items.reduce((n, i) => n + Number(i.amount), 0), 2);
+      expect(inv.dueDate! >= inv.issueDate!).toBe(true);
+      if (inv.status === 'paid') expect(inv.paidAt).toBeTruthy();
+    }
+    const billed = d.timeEntries.filter((e) => e.invoiceId);
+    expect(billed.length).toBeGreaterThan(0);
+    const itemIds = new Set(d.invoiceItems.map((i) => i.id));
+    expect(billed.every((e) => e.billable && itemIds.has(e.invoiceItemId!))).toBe(true);
+    // Some billable time is left unbilled, so "create invoice from time" has something to do.
+    expect(d.timeEntries.some((e) => e.billable && !e.invoiceId)).toBe(true);
+    // An overdue invoice exists (sent with a past due date).
+    expect(d.invoices.some((v) => v.status === 'sent' && v.dueDate! < '2026-12-16')).toBe(true);
+  });
 });

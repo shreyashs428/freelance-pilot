@@ -294,6 +294,45 @@
   animation: pulse-soft 1s ease-in-out infinite;
 }
 
+/* Printing: only the page content (e.g. an invoice) goes to paper; app chrome is print:hidden. */
+@media print {
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+  html,
+  body,
+  #root {
+    background: #fff !important;
+    color: #18181b !important;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Portalled overlays (dialogs, toasts, tooltips) never belong on paper. */
+  body > :not(#root),
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+  #main > * {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .invoice-paper {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+    max-width: none !important;
+  }
+  .invoice-paper > div:last-child {
+    padding: 0 !important;
+  }
+  .invoice-paper tr {
+    break-inside: avoid;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

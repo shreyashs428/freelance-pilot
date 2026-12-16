@@ -27,29 +27,52 @@ export function PipelineChart({ data, currency }: { data: DashboardData['prospec
   )
 }
 
-export function RevenueChart({ data, currency }: { data: DashboardData['revenue']['wonByMonth']; currency: string }) {
-  const rows = data.map((d) => ({ ...d, label: parseISODate(`${d.month}-01`).toLocaleDateString(undefined, { month: 'short' }) }))
+export function RevenueChart({ won, paid, currency }: { won: DashboardData['revenue']['wonByMonth']; paid?: DashboardData['revenue']['paidByMonth']; currency: string }) {
+  const paidBy = new Map((paid ?? []).map((p) => [p.month, p.value]))
+  const rows = won.map((d) => ({ month: d.month, won: d.value, paid: paidBy.get(d.month) ?? 0, label: parseISODate(`${d.month}-01`).toLocaleDateString(undefined, { month: 'short' }) }))
+  const showPaid = !!paid
   return (
-    <div className="h-48" role="img" aria-label={`Revenue won by month: ${rows.map((r) => `${r.label} ${formatCurrency(r.value, currency)}`).join(', ')}`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={rows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-          <defs>
-            <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.4} />
-              <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
-            </linearGradient>
-            <linearGradient id="revStroke" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#6366f1" />
-              <stop offset="100%" stopColor="#a855f7" />
-            </linearGradient>
-          </defs>
-          <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-          <XAxis dataKey="label" {...axisProps} />
-          <YAxis {...axisProps} width={48} tickFormatter={(v: number) => formatCurrency(v, currency, { compact: true })} />
-          <Tooltip cursor={{ stroke: 'var(--border-strong)' }} content={<ChartTooltip format={(v) => formatCurrency(v, currency)} />} />
-          <Area type="monotone" dataKey="value" stroke="url(#revStroke)" strokeWidth={2.5} fill="url(#revFill)" animationDuration={900} activeDot={{ r: 4, strokeWidth: 0, fill: '#8b5cf6' }} />
-        </AreaChart>
-      </ResponsiveContainer>
+    <div>
+      <div
+        className="h-48"
+        role="img"
+        aria-label={`Revenue by month: ${rows.map((r) => `${r.label} won ${formatCurrency(r.won, currency)}${showPaid ? `, collected ${formatCurrency(r.paid, currency)}` : ''}`).join('; ')}`}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={rows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+            <defs>
+              <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.35} />
+                <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0} />
+              </linearGradient>
+              <linearGradient id="paidFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#10b981" stopOpacity={0.3} />
+                <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
+              </linearGradient>
+              <linearGradient id="revStroke" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#6366f1" />
+                <stop offset="100%" stopColor="#a855f7" />
+              </linearGradient>
+            </defs>
+            <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
+            <XAxis dataKey="label" {...axisProps} />
+            <YAxis {...axisProps} width={48} tickFormatter={(v: number) => formatCurrency(v, currency, { compact: true })} />
+            <Tooltip cursor={{ stroke: 'var(--border-strong)' }} content={<ChartTooltip showNames={showPaid} format={(v) => formatCurrency(v, currency)} />} />
+            <Area name="Won" type="monotone" dataKey="won" stroke="url(#revStroke)" strokeWidth={2.5} fill="url(#revFill)" animationDuration={900} activeDot={{ r: 4, strokeWidth: 0, fill: '#8b5cf6' }} />
+            {showPaid && <Area name="Collected" type="monotone" dataKey="paid" stroke="#10b981" strokeWidth={2} strokeDasharray="4 3" fill="url(#paidFill)" animationDuration={1100} activeDot={{ r: 4, strokeWidth: 0, fill: '#10b981' }} />}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      {showPaid && (
+        <div className="mt-1 flex items-center justify-center gap-4 text-[11px] text-fg-subtle">
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-3 rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" /> Deals won
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-3 rounded-full bg-emerald-500" /> Invoices collected
+          </span>
+        </div>
+      )}
     </div>
   )
 }

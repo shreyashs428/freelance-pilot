@@ -66,6 +66,8 @@ export function parseBoolean(value: unknown): unknown {
   return value;
 }
 
+/** Round to cents, half away from zero, without float artefacts (1.5 × 99.99 → 149.99, not 149.98). */
 export function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+  const cents = Number((Math.abs(n) * 100).toPrecision(15));
+  return (Math.sign(n) * Math.round(cents)) / 100;
 }

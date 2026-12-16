@@ -5,6 +5,11 @@ import type {
   AgentEvent,
   DashboardData,
   FollowUp,
+  Invoice,
+  InvoiceDetail,
+  InvoiceItem,
+  InvoiceStatus,
+  InvoiceSummary,
   KnowledgeDoc,
   KnowledgeDocSummary,
   Project,
@@ -14,9 +19,12 @@ import type {
   SourceItem,
   Task,
   TimeEntry,
+  UnbilledGroup,
+  UnbilledView,
 } from '@/types'
 import { PROSPECT_STAGES } from '@/types'
-import { iso, isoDate, seed, type DocRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
+import { computeTotals, daysBetween, hoursFromMinutes, lineAmount, nextInvoiceNumber, viewStatus } from '@/features/invoices/invoice-math'
+import { DEMO_BILLING, iso, isoDate, seed, type DocRow, type InvoiceRow, type MockDb, type ProspectRow, type TaskRow } from './fixtures'
 
 const STORAGE_KEY = 'fp-mock-db'
 const TOKEN = 'mock-token'
@@ -35,11 +43,18 @@ let db: MockDb = load()
 function load(): MockDb {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw) as MockDb
+    if (raw) return migrate(JSON.parse(raw) as MockDb)
   } catch {
     /* ignore */
   }
   return seed()
+}
+/** Bring a db saved by an older build up to the current shape. */
+function migrate(d: MockDb): MockDb {
+  d.invoices ??= []
+  d.user = { ...DEMO_BILLING, ...d.user }
+  for (const e of d.time) e.invoiceId ??= null
+  return d
 }
 function save() {
   try {
@@ -96,6 +111,8 @@ const viewFollowUp = (f: MockDb['followUps'][number]): FollowUp => ({ ...f, pros
 
 const viewTime = (e: MockDb['time'][number]): TimeEntry => ({
   ...e,
+  invoiceId: e.invoiceId ?? null,
+  invoiceNumber: e.invoiceId ? (db.invoices.find((i) => i.id === e.invoiceId)?.number ?? null) : null,
   minutes: minutesOf(e),
   taskTitle: db.tasks.find((t) => t.id === e.taskId)?.title ?? null,
   projectName: db.projects.find((p) => p.id === e.projectId)?.name ?? null,
@@ -161,7 +178,6 @@ function dashboard(): DashboardData {
   const weekEntries = db.time.filter((e) => new Date(e.startedAt).getTime() >= sow)
   const minutesThisWeek = weekEntries.reduce((n, e) => n + minutesOf(e), 0)
   const billable = weekEntries.filter((e) => e.billable)
-  const rateFor = (projectId: string | null) => db.projects.find((p) => p.id === projectId)?.hourlyRate ?? db.user.hourlyRate
   const now = new Date()
   const months = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1)
@@ -204,13 +220,137 @@ function dashboard(): DashboardData {
         return { date, minutes: db.time.filter((e) => isoDate(Math.round((new Date(e.startedAt).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY)) === date).reduce((n, e) => n + minutesOf(e), 0) }
       }),
     },
+    invoices: (() => {
+      const s = invoiceSummary()
+      return { outstanding: s.outstanding, outstandingCount: s.outstandingCount, overdue: s.overdue, overdueCount: s.overdueCount, paidThisMonth: s.paidThisMonth, draftCount: s.draftCount, unbilledAmount: s.unbilled.amount, unbilledMinutes: s.unbilled.minutes }
+    })(),
     revenue: {
+      paidByMonth: invoiceSummary().paidByMonth,
       wonThisMonth: won.filter((p) => p.updatedAt.slice(0, 7) === months[5]).reduce((n, p) => n + p.value, 0),
       wonByMonth: months.map((month, i) => ({ month, value: i < 5 ? base[i] : won.filter((p) => p.updatedAt.slice(0, 7) === month).reduce((n, p) => n + p.value, 0) })),
     },
     todayTasks: top.filter((t) => t.dueDate && t.dueDate <= t0 && (t.status !== 'done' || t.completedAt?.slice(0, 10) === t0)).map(viewTask),
     recentActivity: [...db.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 10).map((a) => ({ ...a, prospectName: db.prospects.find((p) => p.id === a.prospectId)?.name ?? 'Unknown' })),
   }
+}
+
+// ── Invoices ─────────────────────────────────────────────────────────────────
+const localDay = (ts: string) => isoDate(Math.round((new Date(ts).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY))
+const rateFor = (projectId: string | null) => db.projects.find((p) => p.id === projectId)?.hourlyRate ?? db.user.hourlyRate
+const projectProspect = (projectId: string | null) => db.projects.find((p) => p.id === projectId)?.prospectId ?? null
+const prospectLabel = (id: string | null) => {
+  const p = db.prospects.find((x) => x.id === id)
+  return p ? (p.company ?? p.name) : null
+}
+
+function viewInvoice(r: InvoiceRow): Invoice {
+  const { items, ...rest } = r
+  const status = viewStatus(r.status, r.dueDate, today())
+  return {
+    ...rest,
+    status,
+    projectName: db.projects.find((p) => p.id === r.projectId)?.name ?? null,
+    amountDue: r.status === 'paid' ? 0 : r.total,
+    daysOverdue: status === 'overdue' ? daysBetween(r.dueDate, today()) : 0,
+    itemCount: items.length,
+    billedMinutes: items.reduce((s, l) => s + (l.minutes ?? 0), 0),
+  }
+}
+
+function invoiceDetail(r: InvoiceRow): InvoiceDetail {
+  const u = db.user
+  return {
+    ...viewInvoice(r),
+    items: r.items,
+    from: { name: u.name, email: u.email, businessName: u.businessName, businessAddress: u.businessAddress, taxId: u.taxId, paymentInstructions: u.paymentInstructions },
+    timeEntries: db.time.filter((e) => e.invoiceId === r.id).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map(viewTime),
+  }
+}
+
+function unbilledEntries(f: { projectId?: string | null; prospectId?: string | null; from?: string | null; to?: string | null }) {
+  return db.time.filter((e) => {
+    if (!e.billable || !e.endedAt || e.invoiceId || minutesOf(e) <= 0) return false
+    if (f.projectId && e.projectId !== f.projectId) return false
+    if (f.prospectId && projectProspect(e.projectId) !== f.prospectId && db.tasks.find((t) => t.id === e.taskId)?.prospectId !== f.prospectId) return false
+    const d = localDay(e.startedAt)
+    return (!f.from || d >= f.from) && (!f.to || d <= f.to)
+  })
+}
+
+function unbilled(f: Parameters<typeof unbilledEntries>[0], withEntries: boolean): UnbilledView {
+  const entries = unbilledEntries(f)
+  const groups = new Map<string, UnbilledGroup>()
+  for (const e of entries) {
+    const key = e.projectId ?? 'none'
+    const prospectId = projectProspect(e.projectId)
+    const g = groups.get(key) ?? { projectId: e.projectId, projectName: db.projects.find((p) => p.id === e.projectId)?.name ?? null, prospectId, prospectName: prospectLabel(prospectId), minutes: 0, amount: 0, entryCount: 0, rate: rateFor(e.projectId), oldestStartedAt: e.startedAt }
+    g.minutes += minutesOf(e)
+    g.amount = Math.round((g.minutes / 60) * g.rate * 100) / 100
+    g.entryCount++
+    if (e.startedAt < g.oldestStartedAt) g.oldestStartedAt = e.startedAt
+    groups.set(key, g)
+  }
+  const list = [...groups.values()].sort((a, b) => b.amount - a.amount)
+  return {
+    minutes: list.reduce((s, g) => s + g.minutes, 0),
+    amount: Math.round(list.reduce((s, g) => s + g.amount, 0) * 100) / 100,
+    entryCount: entries.length,
+    groups: list,
+    ...(withEntries ? { entries: entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map((e) => ({ ...viewTime(e), rate: rateFor(e.projectId), amount: Math.round((minutesOf(e) / 60) * rateFor(e.projectId) * 100) / 100 })) } : {}),
+  }
+}
+
+function invoiceSummary(): InvoiceSummary {
+  const views = db.invoices.map(viewInvoice)
+  const open = views.filter((v) => v.status === 'sent' || v.status === 'overdue')
+  const overdue = open.filter((v) => v.status === 'overdue')
+  const now = new Date()
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  })
+  const paidIn = (m: string) => views.filter((v) => v.status === 'paid' && v.paidAt && localDay(v.paidAt).slice(0, 7) === m).reduce((s, v) => s + v.total, 0)
+  const byClient = new Map<string, InvoiceSummary['byClient'][number]>()
+  for (const v of open) {
+    const key = v.prospectId ?? `name:${(v.clientCompany || v.clientName).toLowerCase()}`
+    const c = byClient.get(key) ?? { key, clientName: v.clientName, clientCompany: v.clientCompany, prospectId: v.prospectId, outstanding: 0, overdue: 0, invoiceCount: 0, oldestDueDate: v.dueDate, maxDaysOverdue: 0 }
+    c.outstanding += v.total
+    if (v.status === 'overdue') c.overdue += v.total
+    c.invoiceCount++
+    if (v.dueDate < c.oldestDueDate) c.oldestDueDate = v.dueDate
+    c.maxDaysOverdue = Math.max(c.maxDaysOverdue, v.daysOverdue)
+    byClient.set(key, c)
+  }
+  const u = unbilled({}, false)
+  const drafts = views.filter((v) => v.status === 'draft')
+  const sum = (xs: Invoice[]) => Math.round(xs.reduce((s, v) => s + v.total, 0) * 100) / 100
+  return {
+    currency: db.user.currency,
+    outstanding: sum(open),
+    outstandingCount: open.length,
+    overdue: sum(overdue),
+    overdueCount: overdue.length,
+    draftTotal: sum(drafts),
+    draftCount: drafts.length,
+    paidThisMonth: paidIn(months[5]),
+    paidByMonth: months.map((month) => ({ month, value: paidIn(month) })),
+    unbilled: { minutes: u.minutes, amount: u.amount, entryCount: u.entryCount },
+    byClient: [...byClient.values()].sort((a, b) => b.overdue - a.overdue || b.outstanding - a.outstanding),
+  }
+}
+
+type LineBody = { id?: string; description: string; quantity: number; unitPrice: number }
+
+/** Recompute totals; returns an error message instead of throwing. */
+function retotal(r: InvoiceRow): string | null {
+  const t = computeTotals(r.items, r.taxRate, r.discount)
+  if (r.discount > t.subtotal) return 'discount cannot exceed the subtotal'
+  Object.assign(r, { subtotal: t.subtotal, taxAmount: t.taxAmount, total: t.total })
+  return null
+}
+
+function releaseTime(invoiceId: string, keepItemIds: Set<string> = new Set()) {
+  for (const e of db.time) if (e.invoiceId === invoiceId && !keepItemIds.has(e.invoiceItemId ?? '')) Object.assign(e, { invoiceId: null, invoiceItemId: null })
 }
 
 // ── Retrieval (toy hybrid scorer) ────────────────────────────────────────────
@@ -544,6 +684,7 @@ on('DELETE', '/prospects/:id', ({ params }) => {
   db.prospects = db.prospects.filter((p) => p.id !== params[0])
   db.followUps = db.followUps.filter((f) => f.prospectId !== params[0])
   db.activities = db.activities.filter((a) => a.prospectId !== params[0])
+  for (const i of db.invoices) if (i.prospectId === params[0]) i.prospectId = null
   return ok()
 })
 on('GET', '/prospects/:id/activities', ({ params }) => json(db.activities.filter((a) => a.prospectId === params[0]).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))))
@@ -608,6 +749,7 @@ on('PATCH', '/projects/:id', ({ params, body }) => {
 })
 on('DELETE', '/projects/:id', ({ params }) => {
   db.projects = db.projects.filter((p) => p.id !== params[0])
+  for (const i of db.invoices) if (i.projectId === params[0]) i.projectId = null
   return ok()
 })
 
@@ -618,7 +760,7 @@ on('GET', '/time-entries/running', () => {
 })
 on('POST', '/time-entries/start', ({ body }) => {
   stopRunning()
-  const e: MockDb['time'][number] = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), startedAt: iso(), endedAt: null, createdAt: iso() }
+  const e: MockDb['time'][number] = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), invoiceId: null, startedAt: iso(), endedAt: null, createdAt: iso() }
   if (e.taskId && !e.projectId) e.projectId = db.tasks.find((t) => t.id === e.taskId)?.projectId ?? null
   db.time.push(e)
   return json(viewTime(e), 201)
@@ -637,18 +779,161 @@ on('GET', '/time-entries', ({ query }) => {
   return json(list.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(viewTime))
 })
 on('POST', '/time-entries', ({ body }) => {
-  const e = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), startedAt: String(body.startedAt), endedAt: String(body.endedAt), createdAt: iso() }
+  const e = { id: newId('te'), description: null, taskId: null, projectId: null, billable: true, ...(body as object), invoiceId: null, startedAt: String(body.startedAt), endedAt: String(body.endedAt), createdAt: iso() }
   db.time.push(e)
   return json(viewTime(e), 201)
 })
+const billedConflict = (e: MockDb['time'][number], verb: string) =>
+  error(409, `This time entry is billed on invoice ${db.invoices.find((i) => i.id === e.invoiceId)?.number ?? ''}. Remove it from the draft invoice (or delete the draft) to ${verb} it.`, 'Conflict')
 on('PATCH', '/time-entries/:id', ({ params, body }) => {
   const e = db.time.find((x) => x.id === params[0])
   if (!e) return error(404, 'Entry not found')
+  if (e.invoiceId && Object.keys(body).some((k) => k !== 'description')) return billedConflict(e, 'change')
   Object.assign(e, body)
   return json(viewTime(e))
 })
 on('DELETE', '/time-entries/:id', ({ params }) => {
+  const billed = db.time.find((e) => e.id === params[0] && e.invoiceId)
+  if (billed) return billedConflict(billed, 'delete')
   db.time = db.time.filter((e) => e.id !== params[0])
+  return ok()
+})
+
+// Invoices
+on('GET', '/invoices', ({ query }) => {
+  const status = query.get('status')
+  const list = db.invoices
+    .map(viewInvoice)
+    .filter(
+      (v) =>
+        (!status || v.status === status || (status === 'outstanding' && (v.status === 'sent' || v.status === 'overdue'))) &&
+        (!query.get('prospectId') || v.prospectId === query.get('prospectId')) &&
+        (!query.get('projectId') || v.projectId === query.get('projectId')) &&
+        matchesQ(query.get('q'), v.number, v.clientName, v.clientCompany),
+    )
+  return json(list.sort((a, b) => b.issueDate.localeCompare(a.issueDate) || b.number.localeCompare(a.number)))
+})
+on('GET', '/invoices/summary', () => json(invoiceSummary()))
+on('GET', '/invoices/unbilled', ({ query }) =>
+  json(unbilled({ projectId: query.get('projectId'), prospectId: query.get('prospectId'), from: query.get('from'), to: query.get('to') }, query.get('entries') !== 'false')),
+)
+on('POST', '/invoices', ({ body }) => {
+  const projectId = (body.projectId as string | null) ?? null
+  const project = db.projects.find((p) => p.id === projectId)
+  if (projectId && !project) return error(404, 'Project not found')
+  const prospectId = (body.prospectId as string | null) ?? project?.prospectId ?? null
+  const prospect = db.prospects.find((p) => p.id === prospectId)
+  const clientName = (body.clientName as string | undefined)?.trim() || prospect?.name
+  if (!clientName) return error(400, 'clientName is required when the invoice is not linked to a prospect', 'Bad Request')
+  const id = newId('inv')
+  let entries: MockDb['time'] = []
+  if (Array.isArray(body.timeEntryIds)) {
+    entries = db.time.filter((e) => (body.timeEntryIds as string[]).includes(e.id))
+    const bad = entries.find((e) => e.invoiceId || !e.endedAt || !e.billable)
+    if (bad) return error(409, 'Some time entries are already invoiced, still running or not billable', 'Conflict')
+  } else if (body.includeUnbilledTime) {
+    if (!projectId && !prospectId) return error(400, 'Pass projectId or prospectId to include unbilled time', 'Bad Request')
+    entries = unbilledEntries({ projectId, prospectId: projectId ? null : prospectId, from: body.from as string, to: body.to as string })
+  }
+  const groups = new Map<string, MockDb['time']>()
+  for (const e of entries) {
+    const key = `${e.taskId ?? `p:${e.projectId}`}@${rateFor(e.projectId)}`
+    groups.set(key, [...(groups.get(key) ?? []), e])
+  }
+  const items: InvoiceItem[] = []
+  for (const group of groups.values()) {
+    const minutes = group.reduce((s, e) => s + minutesOf(e), 0)
+    const first = group[0]
+    const rate = rateFor(first.projectId)
+    const task = db.tasks.find((t) => t.id === first.taskId)
+    const project = db.projects.find((p) => p.id === first.projectId)
+    const qty = hoursFromMinutes(minutes)
+    const itemId = newId('li')
+    items.push({ id: itemId, description: task?.title ?? (project ? `${project.name}: ${[...new Set(group.map((e) => e.description).filter(Boolean))].slice(0, 3).join('; ') || 'Professional services'}` : 'Professional services'), quantity: qty, unitPrice: rate, amount: lineAmount(qty, rate), source: 'time', minutes })
+    for (const e of group) Object.assign(e, { invoiceId: id, invoiceItemId: itemId })
+  }
+  for (const l of (body.items as LineBody[] | undefined) ?? []) items.push({ id: newId('li'), description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: lineAmount(l.quantity, l.unitPrice), source: 'manual', minutes: null })
+  if (!items.length) {
+    releaseTime(id)
+    return error(400, body.includeUnbilledTime ? 'There is no unbilled billable time to invoice, and no line items were given' : 'Add at least one line item or some time entries', 'Bad Request')
+  }
+  const issueDate = (body.issueDate as string) || today()
+  const due = new Date(`${issueDate}T12:00:00`)
+  due.setDate(due.getDate() + db.user.paymentTermsDays)
+  const r: InvoiceRow = {
+    id,
+    number: nextInvoiceNumber(db.invoices.map((i) => i.number), Number(issueDate.slice(0, 4))),
+    status: 'draft',
+    prospectId,
+    projectId,
+    clientName,
+    clientCompany: (body.clientCompany as string | null) ?? prospect?.company ?? null,
+    clientEmail: (body.clientEmail as string | null) ?? prospect?.email ?? null,
+    clientAddress: (body.clientAddress as string | null) ?? null,
+    issueDate,
+    dueDate: (body.dueDate as string) || `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`,
+    currency: db.user.currency,
+    taxRate: (body.taxRate as number | undefined) ?? db.user.defaultTaxRate,
+    discount: (body.discount as number | undefined) ?? 0,
+    subtotal: 0,
+    taxAmount: 0,
+    total: 0,
+    notes: (body.notes as string | null) ?? null,
+    sentAt: null,
+    paidAt: null,
+    createdAt: iso(),
+    updatedAt: iso(),
+    items,
+  }
+  const err = retotal(r)
+  if (err) {
+    releaseTime(id)
+    return error(400, err, 'Bad Request')
+  }
+  db.invoices.push(r)
+  return json(invoiceDetail(r), 201)
+})
+on('GET', '/invoices/:id', ({ params }) => {
+  const r = db.invoices.find((x) => x.id === params[0])
+  return r ? json(invoiceDetail(r)) : error(404, 'Invoice not found')
+})
+on('PATCH', '/invoices/:id', ({ params, body }) => {
+  const r = db.invoices.find((x) => x.id === params[0])
+  if (!r) return error(404, 'Invoice not found')
+  const target = (body.status as InvoiceStatus | undefined) ?? r.status
+  const content = ['clientName', 'clientCompany', 'clientEmail', 'clientAddress', 'issueDate', 'taxRate', 'discount', 'items'].filter((k) => body[k] !== undefined)
+  if (content.length && r.status !== 'draft' && target !== 'draft') return error(409, `Only draft invoices can be edited (${content.join(', ')}). Revert it to draft first.`, 'Conflict')
+  const allowed: Record<InvoiceStatus, InvoiceStatus[]> = { draft: ['sent', 'paid'], sent: ['paid', 'draft'], paid: ['sent'] }
+  if (target !== r.status && !allowed[r.status].includes(target)) return error(409, `Cannot move an invoice from ${r.status} to ${target}`, 'Conflict')
+  const { items, status: _s, paidAt, ...fields } = body as { items?: LineBody[]; status?: InvoiceStatus; paidAt?: string } & Record<string, unknown>
+  if (items) {
+    const next: InvoiceItem[] = items.map((l) => {
+      const existing = l.id ? r.items.find((x) => x.id === l.id) : undefined
+      return { id: existing?.id ?? newId('li'), description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: lineAmount(l.quantity, l.unitPrice), source: existing?.source ?? 'manual', minutes: existing?.minutes ?? null }
+    })
+    releaseTime(r.id, new Set(next.map((l) => l.id)))
+    r.items = next
+  }
+  Object.assign(r, fields)
+  if (target !== r.status) {
+    if (target === 'sent' && !r.sentAt) r.sentAt = iso()
+    r.paidAt = target === 'paid' ? (paidAt ?? iso()) : null
+    if (target === 'paid' && !r.sentAt) r.sentAt = r.paidAt
+    if (target === 'draft') r.sentAt = null
+    r.status = target
+  }
+  if (r.dueDate < r.issueDate) return error(400, 'dueDate must be on or after issueDate', 'Bad Request')
+  const err = retotal(r)
+  if (err) return error(400, err, 'Bad Request')
+  r.updatedAt = iso()
+  return json(invoiceDetail(r))
+})
+on('DELETE', '/invoices/:id', ({ params }) => {
+  const r = db.invoices.find((x) => x.id === params[0])
+  if (!r) return error(404, 'Invoice not found')
+  if (r.status !== 'draft') return error(409, 'Only draft invoices can be deleted. Revert it to draft first.', 'Conflict')
+  releaseTime(r.id)
+  db.invoices = db.invoices.filter((x) => x.id !== r.id)
   return ok()
 })
 

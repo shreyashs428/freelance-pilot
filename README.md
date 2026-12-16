@@ -21,10 +21,11 @@ Browser ──► React (5173) ──/api──► NestJS (3000) ──X-Interna
 - **Tasks:** kanban board and list, drag and drop, quick-add syntax (`Send invoice !high @tomorrow #billing`), subtasks, priorities, due dates, time tracked per task.
 - **Prospects:** pipeline board from lead to won/lost, deal value and probability, a computed lead score, activity timeline (calls, emails, meetings, proposals), follow-up reminders.
 - **Projects and time:** projects linked to clients, budgets, a live timer, manual entries, billable hours and earnings at your rate.
+- **Invoices:** turn unbilled billable time (grouped per task at the right rate) and fixed line items into numbered invoices (`INV-2026-0001`) with tax and discounts; draft → sent → paid with automatic overdue status; billed time is locked; a polished invoice view that prints or saves to PDF from the browser; a "who owes you" receivables view; your business details and payment terms in Settings.
 - **Knowledge base:** proposals, rate cards, SOWs, meeting notes and templates. These, plus your CRM notes and activity history, feed the AI's retrieval index.
-- **Dashboard:** pipeline value, weighted value, win rate, revenue by month, hours this week, today's tasks and follow-ups.
+- **Dashboard:** pipeline value, weighted value, win rate, revenue won vs. collected by month, receivables (outstanding, overdue, unbilled), hours this week, today's tasks and follow-ups.
 - **AI copilot** (only shown when an AI key is configured):
-  - Agent loop with 30+ tools: plans your day, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails.
+  - Agent loop with 35+ tools: plans your day, creates and updates tasks, moves deals, logs calls, schedules follow-ups, starts timers, drafts emails, answers "who owes me money?" and drafts invoices from unbilled time.
   - Streams its steps live and asks before anything destructive (delete, bulk change).
   - Answers from your own data with numbered citations (advanced RAG, see below).
   - Prospect insights, daily briefing, AI task breakdown, email drafts.

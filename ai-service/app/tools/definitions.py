@@ -26,6 +26,8 @@ PROJECT_STATUS = ["planning", "active", "on_hold", "completed", "cancelled"]
 FOLLOW_UP_FILTER = ["pending", "done", "overdue", "today", "all"]
 DUE_FILTER = ["today", "overdue", "week", "none"]
 EMAIL_PURPOSE = ["follow_up", "proposal", "intro", "thank_you", "custom"]
+INVOICE_FILTER = ["draft", "sent", "overdue", "paid", "outstanding"]
+INVOICE_STATUS = ["draft", "sent", "paid"]
 
 PRIORITY_WEIGHT = {"urgent": 40, "high": 25, "medium": 10, "low": 0}
 
@@ -553,6 +555,124 @@ async def plan_day(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
 
 
 # =============================================================================
+# Invoices and receivables
+# =============================================================================
+
+def _client_of(v: dict[str, Any]) -> str:
+    return str(v.get("clientCompany") or v.get("clientName") or "the client")
+
+
+async def list_invoices(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    items = await ctx.backend.get("/invoices", **_fields(args, "status", "prospectId", "projectId", "q")) or []
+    if not items:
+        return ToolOutcome(True, "No invoices matched", data={"count": 0, "items": []}, model={"count": 0, "items": []})
+    due = sum(float(v.get("amountDue") or 0) for v in items if v.get("status") in ("sent", "overdue"))
+    summary = f"Found {_plural(len(items), 'invoice')}" + (f" ({_money(ctx, due)} outstanding)" if due else "")
+    return ToolOutcome(True, summary, data={"count": len(items), "items": [C.ui_invoice(v) for v in items[:8]]}, model=C.capped(items, C.invoice))
+
+
+async def get_invoice(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    v = await ctx.backend.get(f"/invoices/{args['invoiceId']}")
+    late = f", {v['daysOverdue']} days overdue" if v.get("daysOverdue") else ""
+    return ToolOutcome(True, f"Opened invoice {v.get('number')} for {_q(_client_of(v))} ({v.get('status')}{late})", data=C.ui_invoice(v), model=C.invoice_detail(v))
+
+
+async def get_receivables(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    summary, open_invoices = await asyncio.gather(ctx.backend.get("/invoices/summary"), ctx.backend.get("/invoices", status="outstanding"))
+    summary = summary or {}
+    open_invoices = open_invoices or []
+    outstanding = float(summary.get("outstanding") or 0)
+    if outstanding:
+        text = f"{_money(ctx, outstanding)} outstanding across {_plural(int(summary.get('outstandingCount') or 0), 'invoice')}"
+        if summary.get("overdue"):
+            text += f" ({_money(ctx, summary['overdue'])} overdue)"
+    else:
+        text = "Nobody owes you money right now"
+    unbilled = summary.get("unbilled") or {}
+    if unbilled.get("amount"):
+        text += f"; {_money(ctx, unbilled['amount'])} of time not invoiced yet"
+    data = {
+        "outstanding": summary.get("outstanding"),
+        "overdue": summary.get("overdue"),
+        "clients": [{"name": c.get("clientCompany") or c.get("clientName"), "outstanding": c.get("outstanding"), "overdue": c.get("overdue")}
+                    for c in (summary.get("byClient") or [])[:8]],
+    }
+    return ToolOutcome(True, text, data=data, model=C.receivables(summary, open_invoices))
+
+
+async def get_unbilled_time(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    res = await ctx.backend.get("/invoices/unbilled", entries=False, **_fields(args, "projectId", "prospectId", "from", "to")) or {}
+    minutes = int(res.get("minutes") or 0)
+    if not minutes:
+        return ToolOutcome(True, "No unbilled billable time", data={"minutes": 0}, model={"minutes": 0, "groups": []})
+    groups = [_without_none({"project": g.get("projectName"), "projectId": g.get("projectId"), "client": g.get("prospectName"),
+                             "prospectId": g.get("prospectId"), "minutes": g.get("minutes"), "amount": g.get("amount"),
+                             "rate": g.get("rate"), "entries": g.get("entryCount"), "since": g.get("oldestStartedAt")})
+              for g in res.get("groups") or []]
+    summary = f"{minutes / 60:.1f}h of unbilled time worth ~{_money(ctx, res.get('amount', 0))} across {_plural(len(groups), 'project')}"
+    return ToolOutcome(True, summary, data={"minutes": minutes, "amount": res.get("amount")},
+                       model={"minutes": minutes, "amount": res.get("amount"), "entryCount": res.get("entryCount"), "groups": groups})
+
+
+_INVOICE_FIELDS = ("prospectId", "projectId", "clientName", "clientCompany", "clientEmail", "clientAddress", "issueDate", "dueDate",
+                   "taxRate", "discount", "notes", "from", "to", "timeEntryIds")
+
+
+async def create_invoice(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body = _fields(args, *_INVOICE_FIELDS)
+    if args.get("items"):
+        body["items"] = [_fields(i, "description", "quantity", "unitPrice") for i in args["items"]]
+    scoped = bool(args.get("projectId") or args.get("prospectId"))
+    body["includeUnbilledTime"] = bool(args.get("includeUnbilledTime", scoped and not args.get("items") and not args.get("timeEntryIds")))
+    if body["includeUnbilledTime"] and not scoped:
+        return ToolOutcome(False, "To bill unbilled time, pass the projectId or prospectId of the client.")
+    v = await ctx.backend.post("/invoices", body)
+    hours = int(v.get("billedMinutes") or 0) / 60
+    s = f"Drafted invoice {v.get('number')} for {_q(_client_of(v))}: {_money(ctx, v.get('total', 0))}"
+    s += f" ({_plural(len(v.get('items') or []), 'line')}" + (f", {hours:.1f}h of time" if hours else "") + f"), due {v.get('dueDate')}"
+    return ToolOutcome(True, s, data=C.ui_invoice(v), model=C.invoice_detail(v))
+
+
+async def update_invoice_status(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    body: dict[str, Any] = {"status": args["status"]}
+    if args.get("paidAt"):
+        if args["status"] != "paid":
+            return ToolOutcome(False, "paidAt can only be given when marking an invoice as paid.")
+        try:
+            body["paidAt"] = to_utc_iso(resolve_moment(args["paidAt"], ctx.tz, default_time=time(12, 0)))
+        except ValueError as exc:
+            return ToolOutcome(False, str(exc))
+    v = await ctx.backend.patch(f"/invoices/{args['invoiceId']}", body)
+    label = {"sent": "sent", "paid": "paid", "draft": "a draft again"}[args["status"]]
+    if v.get("status") == "overdue":
+        label = f"sent (already {v.get('daysOverdue')} days overdue)"
+    return ToolOutcome(True, f"Marked invoice {v.get('number')} for {_q(_client_of(v))} as {label}", data=C.ui_invoice(v), model=C.invoice(v))
+
+
+async def _invoice_label(ctx: ToolContext, invoice_id: str) -> tuple[str, str]:
+    v = await ctx.backend.get(f"/invoices/{invoice_id}")
+    return f"{v.get('number')} for {_q(_client_of(v))} ({_money(ctx, v.get('total', 0))})", str(v.get("status"))
+
+
+async def confirm_delete_invoice(ctx: ToolContext, args: dict[str, Any]) -> str:
+    label, status = await _invoice_label(ctx, args["invoiceId"])
+    if status != "draft":
+        return f"Invoice {label} is {status}; it must be reverted to draft before it can be deleted. Try anyway?"
+    return f"Delete draft invoice {label}? Any time on it becomes unbilled again."
+
+
+async def delete_invoice(ctx: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+    try:
+        label, _ = await _invoice_label(ctx, args["invoiceId"])
+    except BackendError as exc:
+        if exc.status == 404:
+            return ToolOutcome(False, "That invoice no longer exists.")
+        label = "the invoice"
+    await ctx.backend.delete(f"/invoices/{args['invoiceId']}")
+    return ToolOutcome(True, f"Deleted draft invoice {label}", data={"id": args["invoiceId"], "deleted": True})
+
+
+# =============================================================================
 # Registry definition
 # =============================================================================
 
@@ -675,6 +795,27 @@ def build_tools() -> list[Tool]:
              }, ["query"]), search_knowledge, "read", "Searching your knowledge base…", "your knowledge base"),
         Tool("search", "Search tasks, prospects and projects at once by text (max 5 of each). The fastest way to resolve a name the user mentions into an id.",
              _obj({"q": _str("What to search for.", minLength=1)}, ["q"]), search, "read", "Searching your workspace…", "your workspace"),
+        Tool("get_receivables", "Who owes the user money: outstanding and overdue invoice totals, a per-client breakdown (amount owed, how late), "
+             "the list of unpaid invoices, money received this month, drafts not sent yet and billable time not invoiced yet. "
+             "Use for 'who owes me', 'what's unpaid/overdue', 'cash flow' and chasing payments.",
+             _obj({}), get_receivables, "read", "Checking who owes you money…", "your receivables"),
+        Tool("list_invoices", "List invoices (newest first) with optional filters. status: draft, sent (not yet due), overdue, paid, "
+             "or outstanding (sent incl. overdue). `q` matches number or client.",
+             _obj({
+                 "status": _enum(INVOICE_FILTER, "Only these invoices."),
+                 "prospectId": _id("client prospect"),
+                 "projectId": _id("project"),
+                 "q": _str("Invoice number or client name to search for."),
+             }), list_invoices, "read", "Looking at your invoices…", "invoices"),
+        Tool("get_invoice", "Full invoice: client, dates, status, line items, totals and how late it is.",
+             _obj({"invoiceId": _id("invoice")}, ["invoiceId"]), get_invoice, "read", "Opening the invoice…", "the invoice"),
+        Tool("get_unbilled_time", "Billable time that has not been invoiced yet, grouped by project with hours, rate and amount. Use before create_invoice and for 'what can I bill'.",
+             _obj({
+                 "projectId": _id("project"),
+                 "prospectId": _id("client prospect"),
+                 "from": _date("Only time from this day on."),
+                 "to": _date("Only time up to this day."),
+             }), get_unbilled_time, "read", "Adding up unbilled time…", "unbilled time"),
         # ---- write
         Tool("create_task", "Create a task. Link it to a project or prospect when the user's context makes that clear.",
              _obj({**_TASK_PROPS, "parentId": _id("parent task, to create a subtask")}, ["title"]), create_task, "write", "Creating the task…", "tasks"),
@@ -730,6 +871,35 @@ def build_tools() -> list[Tool]:
                  "billable": {"type": "boolean", "description": "Billable time (default true)."},
              }), start_timer, "write", "Starting the timer…", "your timer"),
         Tool("stop_timer", "Stop the running timer, if any.", _obj({}), stop_timer, "write", "Stopping the timer…", "your timer"),
+        Tool("create_invoice", "Create a DRAFT invoice (the user reviews it before sending). With a projectId or prospectId and no items, it bills all their "
+             "unbilled billable time (one line per task at the project's rate); add fixed-price `items` for milestones or fees. Numbering, "
+             "due date (payment terms) and tax default from the user's settings.",
+             _obj({
+                 "prospectId": {**_id("client prospect"), "type": ["string", "null"]},
+                 "projectId": {**_id("project"), "type": ["string", "null"]},
+                 "clientName": _str("Client contact name; only needed when there is no prospect.", maxLength=200),
+                 "clientCompany": _str("Client company name.", nullable=True, maxLength=200),
+                 "clientEmail": _str("Billing email.", nullable=True),
+                 "includeUnbilledTime": {"type": "boolean", "description": "Bill the client's unbilled time (default: true when a project/prospect is given and no items)."},
+                 "from": _date("With includeUnbilledTime: only time from this day."),
+                 "to": _date("With includeUnbilledTime: only time up to this day."),
+                 "items": {"type": "array", "minItems": 1, "maxItems": 50, "description": "Fixed-price lines.", "items": _obj({
+                     "description": _str("What is being billed.", minLength=1, maxLength=500),
+                     "quantity": _num("Units or hours.", minimum=0),
+                     "unitPrice": _num("Price per unit in the user's currency.", minimum=0),
+                 }, ["description", "quantity", "unitPrice"])},
+                 "issueDate": _date("Issue date (default today)."),
+                 "dueDate": _date("Due date (default issue date + the user's payment terms)."),
+                 "taxRate": _num("Tax percent (default from settings).", minimum=0, maximum=100),
+                 "discount": _num("Amount off the subtotal.", minimum=0),
+                 "notes": _str("Note printed on the invoice.", nullable=True, maxLength=4000),
+             }), create_invoice, "write", "Drafting the invoice…", "invoices"),
+        Tool("update_invoice_status", "Mark an invoice as sent, paid (optionally with the date the money arrived) or back to draft. Only when the user says so.",
+             _obj({
+                 "invoiceId": _id("invoice"),
+                 "status": _enum(INVOICE_STATUS, "New status."),
+                 "paidAt": _str("When the payment arrived (YYYY-MM-DD or ISO-8601), only with status=paid. Defaults to now."),
+             }, ["invoiceId", "status"]), update_invoice_status, "write", "Updating the invoice…", "invoices"),
         Tool("log_time", "Add a manual time entry for work already done.",
              _obj({
                  "minutes": _int("Duration in minutes.", minimum=1, maximum=1440),
@@ -747,6 +917,8 @@ def build_tools() -> list[Tool]:
              _obj({"prospectId": _id("prospect")}, ["prospectId"]), delete_prospect, "confirm", "Preparing to delete the prospect…", "your pipeline", confirm_delete_prospect),
         Tool("delete_project", "Permanently delete a project. The user is asked to confirm; just call it.",
              _obj({"projectId": _id("project")}, ["projectId"]), delete_project, "confirm", "Preparing to delete the project…", "projects", confirm_delete_project),
+        Tool("delete_invoice", "Delete a draft invoice (its time becomes unbilled again). Sent or paid invoices cannot be deleted. The user is asked to confirm; just call it.",
+             _obj({"invoiceId": _id("invoice")}, ["invoiceId"]), delete_invoice, "confirm", "Preparing to delete the invoice…", "invoices", confirm_delete_invoice),
         Tool("bulk_update_tasks", "Apply the same change to several tasks at once (e.g. reschedule, reprioritise, close). The user is asked to confirm; just call it.",
              _obj({
                  "taskIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 50, "description": "Task UUIDs from list_tasks."},

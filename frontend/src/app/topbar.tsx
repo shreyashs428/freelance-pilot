@@ -1,4 +1,4 @@
-import { FileText, FolderPlus, Menu, Moon, Plus, Search, Sparkles, Sun, UserPlus, ListPlus } from 'lucide-react'
+import { FileText, FolderPlus, Menu, Moon, Plus, Search, Sparkles, Sun, UserPlus, ListPlus, ReceiptText } from 'lucide-react'
 import { Button, DropdownMenu, Tooltip } from '@/components/ui'
 import { LogoMark } from '@/components/logo'
 import { useAiEnabled } from '@/features/ai/hooks'
@@ -40,6 +40,7 @@ export function Topbar() {
             { label: 'New prospect', icon: <UserPlus />, shortcut: '⇧N', onSelect: () => ui.openCreate('prospect') },
             { label: 'New project', icon: <FolderPlus />, onSelect: () => ui.openCreate('project') },
             { label: 'New document', icon: <FileText />, onSelect: () => ui.openCreate('doc') },
+            { label: 'New invoice', icon: <ReceiptText />, onSelect: () => ui.openCreate('invoice') },
           ]}
           trigger={(p) => (
             <Button {...p} variant="primary" size="sm" leftIcon={<Plus />} aria-label="Create new" className="max-sm:size-8 max-sm:px-0">

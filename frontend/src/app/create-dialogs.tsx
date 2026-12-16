@@ -1,3 +1,4 @@
+import { InvoiceComposer } from '@/features/invoices/invoice-composer'
 import { DocEditorDialog } from '@/features/knowledge/doc-editor-dialog'
 import { ProjectFormDialog } from '@/features/projects/project-form-dialog'
 import { ProspectFormDialog } from '@/features/prospects/prospect-form-dialog'
@@ -14,6 +15,7 @@ export function GlobalCreateDialogs() {
       <ProspectFormDialog open={create?.kind === 'prospect'} onClose={close} defaults={create?.defaults} />
       <ProjectFormDialog open={create?.kind === 'project'} onClose={close} defaults={create?.defaults} />
       <DocEditorDialog open={create?.kind === 'doc'} onClose={close} defaults={create?.defaults} />
+      <InvoiceComposer open={create?.kind === 'invoice'} onClose={close} defaults={create?.defaults} />
     </>
   )
 }

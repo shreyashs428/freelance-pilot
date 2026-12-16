@@ -125,6 +125,77 @@ def time_entry(e: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def invoice(v: dict[str, Any]) -> dict[str, Any]:
+    return _prune(
+        {
+            "id": v.get("id"),
+            "number": v.get("number"),
+            "status": v.get("status"),
+            "client": v.get("clientCompany") or v.get("clientName"),
+            "contact": v.get("clientName") if v.get("clientCompany") else None,
+            "prospectId": v.get("prospectId"),
+            "project": v.get("projectName"),
+            "projectId": v.get("projectId"),
+            "issueDate": v.get("issueDate"),
+            "dueDate": v.get("dueDate"),
+            "total": v.get("total"),
+            "amountDue": v.get("amountDue") if v.get("status") != "paid" else None,
+            "daysOverdue": v.get("daysOverdue") or None,
+            "paidAt": v.get("paidAt"),
+            "billedMinutes": v.get("billedMinutes") or None,
+        }
+    )
+
+
+def invoice_detail(v: dict[str, Any]) -> dict[str, Any]:
+    out = invoice(v)
+    out.update(_prune({
+        "subtotal": v.get("subtotal"),
+        "discount": v.get("discount") or None,
+        "taxRate": v.get("taxRate") or None,
+        "taxAmount": v.get("taxAmount") or None,
+        "clientEmail": v.get("clientEmail"),
+        "notes": _trunc(v.get("notes"), 300),
+        "sentAt": v.get("sentAt"),
+    }))
+    items = v.get("items") or []
+    out["items"] = [
+        _prune({"description": _trunc(i.get("description"), 160), "quantity": i.get("quantity"), "unitPrice": i.get("unitPrice"),
+                "amount": i.get("amount"), "fromTime": True if i.get("source") == "time" else None})
+        for i in items[:40]
+    ]
+    return out
+
+
+def receivables(summary: dict[str, Any], open_invoices: list[dict[str, Any]]) -> dict[str, Any]:
+    clients = [
+        _prune({
+            "client": c.get("clientCompany") or c.get("clientName"),
+            "contact": c.get("clientName") if c.get("clientCompany") else None,
+            "prospectId": c.get("prospectId"),
+            "outstanding": c.get("outstanding"),
+            "overdue": c.get("overdue") or None,
+            "invoices": c.get("invoiceCount"),
+            "maxDaysOverdue": c.get("maxDaysOverdue") or None,
+            "oldestDueDate": c.get("oldestDueDate"),
+        })
+        for c in (summary.get("byClient") or [])[:15]
+    ]
+    ordered = sorted(open_invoices, key=lambda v: (-(v.get("daysOverdue") or 0), v.get("dueDate") or ""))
+    return _prune({
+        "currency": summary.get("currency"),
+        "outstanding": summary.get("outstanding"),
+        "outstandingInvoices": summary.get("outstandingCount"),
+        "overdue": summary.get("overdue"),
+        "overdueInvoices": summary.get("overdueCount"),
+        "paidThisMonth": summary.get("paidThisMonth"),
+        "drafts": _prune({"count": summary.get("draftCount"), "total": summary.get("draftTotal")}) if summary.get("draftCount") else None,
+        "unbilledTime": summary.get("unbilled") if (summary.get("unbilled") or {}).get("minutes") else None,
+        "byClient": clients,
+        "openInvoices": [invoice(v) for v in ordered[:LIST_CAP]],
+    })
+
+
 def capped(items: Iterable[dict[str, Any]], fn: Callable[[dict[str, Any]], dict[str, Any]], limit: int = LIST_CAP) -> dict[str, Any]:
     items = list(items or [])
     out: dict[str, Any] = {"count": len(items), "items": [fn(i) for i in items[:limit]]}
@@ -172,6 +243,7 @@ def dashboard(d: dict[str, Any]) -> dict[str, Any]:
             "followUps": _prune(follow),
             "time": time_block,
             "revenue": revenue,
+            "invoices": d.get("invoices"),
             "todayTasks": [task(t) for t in d.get("todayTasks") or []],
             "recentActivity": [activity(a) for a in (d.get("recentActivity") or [])[:6]],
         }
@@ -198,6 +270,10 @@ def ui_follow_up(f: dict[str, Any]) -> dict[str, Any]:
 
 def ui_time_entry(e: dict[str, Any]) -> dict[str, Any]:
     return _prune({k: e.get(k) for k in ("id", "description", "taskTitle", "projectName", "startedAt", "endedAt", "minutes", "billable")})
+
+
+def ui_invoice(v: dict[str, Any]) -> dict[str, Any]:
+    return _prune({k: v.get(k) for k in ("id", "number", "status", "clientName", "clientCompany", "total", "dueDate", "currency")})
 
 
 def ui_list(items: list[dict[str, Any]], label_key: str, limit: int = 8) -> dict[str, Any]:

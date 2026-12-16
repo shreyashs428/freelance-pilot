@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 
 export function Page({ title, children, className, wide }: { title: string; children: ReactNode; className?: string; wide?: boolean }) {
   useDocumentTitle(title)
-  return <div className={cn('mx-auto w-full px-4 pb-28 pt-5 sm:px-6 md:pb-10 lg:px-8', wide ? 'max-w-[1600px]' : 'max-w-7xl', className)}>{children}</div>
+  return <div className={cn('mx-auto w-full px-4 pb-28 pt-5 sm:px-6 md:pb-10 lg:px-8 print:max-w-none print:p-0', wide ? 'max-w-[1600px]' : 'max-w-7xl', className)}>{children}</div>
 }
 
 export function PageHeader({

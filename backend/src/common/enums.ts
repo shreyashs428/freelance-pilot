@@ -43,3 +43,12 @@ export const STAGE_PROBABILITY: Record<ProspectStage, number> = {
 };
 
 export const ACTIVE_STAGES: readonly ProspectStage[] = ['lead', 'contacted', 'qualified', 'proposal', 'negotiation'];
+
+/** Stored invoice states. `overdue` is derived (sent and past its due date) and only appears in views. */
+export const INVOICE_STATUSES = ['draft', 'sent', 'paid'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+export type InvoiceViewStatus = InvoiceStatus | 'overdue';
+
+/** `outstanding` = sent, overdue included. */
+export const INVOICE_FILTERS = ['draft', 'sent', 'overdue', 'paid', 'outstanding'] as const;
+export type InvoiceFilter = (typeof INVOICE_FILTERS)[number];

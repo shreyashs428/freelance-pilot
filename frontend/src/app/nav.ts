@@ -4,6 +4,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   ListChecks,
+  ReceiptText,
   Settings,
   Sparkles,
   Timer,
@@ -27,6 +28,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/follow-ups', label: 'Follow-ups', icon: BellRing, shortcut: 'g f' },
   { to: '/projects', label: 'Projects', icon: FolderKanban, shortcut: 'g j' },
   { to: '/time', label: 'Time', icon: Timer, shortcut: 'g i' },
+  { to: '/invoices', label: 'Invoices', icon: ReceiptText, shortcut: 'g b' },
   { to: '/knowledge', label: 'Knowledge', icon: BookOpenText, shortcut: 'g k' },
   { to: '/copilot', label: 'Copilot', icon: Sparkles, shortcut: 'g c', ai: true },
 ]

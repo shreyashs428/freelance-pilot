@@ -7,6 +7,7 @@ import { Conversation } from '../ai/conversation.entity';
 import { DbService } from '../common/database/db.service';
 import { safeTimezone } from '../common/utils/time';
 import { FollowUp } from '../follow-ups/follow-up.entity';
+import { Invoice, InvoiceItem } from '../invoices/invoice.entity';
 import { KnowledgeDoc } from '../knowledge/knowledge-doc.entity';
 import { addTombstones } from '../knowledge/tombstones';
 import { Project } from '../projects/project.entity';
@@ -15,7 +16,7 @@ import { Prospect } from '../prospects/prospect.entity';
 import { Task } from '../tasks/task.entity';
 import { TimeEntry } from '../time-entries/time-entry.entity';
 import { User } from '../users/user.entity';
-import { buildDemoData, DEMO_EMAIL, DEMO_NAME } from './seed/demo-data';
+import { buildDemoData, DEMO_BILLING, DEMO_EMAIL, DEMO_NAME } from './seed/demo-data';
 
 /** The server's own timezone (the app usually runs on the freelancer's machine). */
 export function defaultDemoTimezone(): string {
@@ -54,11 +55,12 @@ export class SeedService {
         user.hourlyRate = 95;
         user.currency = 'USD';
         user.timezone = defaultDemoTimezone();
+        Object.assign(user, DEMO_BILLING);
         user.updatedAt = now.toISOString();
         user = await m.save(user);
       } else {
         user = await m.save(
-          m.create(User, { name: DEMO_NAME, email: DEMO_EMAIL, passwordHash, hourlyRate: 95, currency: 'USD', timezone: defaultDemoTimezone() }),
+          m.create(User, { name: DEMO_NAME, email: DEMO_EMAIL, passwordHash, hourlyRate: 95, currency: 'USD', timezone: defaultDemoTimezone(), ...DEMO_BILLING }),
         );
       }
       const data = buildDemoData(user.id, user.timezone, now);
@@ -68,6 +70,9 @@ export class SeedService {
       await insertAll(m, Project, data.projects);
       await insertAll(m, Task, data.tasks);
       await insertAll(m, Task, data.subtasks);
+      // Invoices first: billed time entries reference them.
+      await insertAll(m, Invoice, data.invoices);
+      await insertAll(m, InvoiceItem, data.invoiceItems);
       await insertAll(m, TimeEntry, data.timeEntries);
       await insertAll(m, KnowledgeDoc, data.docs);
       return user;
@@ -90,6 +95,8 @@ export class SeedService {
     await m.delete(ChatMessage, { userId });
     await m.delete(Conversation, { userId });
     await m.delete(TimeEntry, { userId });
+    await m.delete(InvoiceItem, { userId });
+    await m.delete(Invoice, { userId });
     await m.createQueryBuilder().delete().from(Task).where('userId = :userId AND parentId IS NOT NULL', { userId }).execute();
     await m.delete(Task, { userId });
     await m.delete(KnowledgeDoc, { userId });

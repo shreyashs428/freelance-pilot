@@ -1,7 +1,7 @@
 // End-to-end-ish smoke test: renders every route against the in-browser mock API
 // (the same one used by `npm run dev:mock`) and checks nothing crashes.
 import { QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MotionConfig } from 'motion/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,8 @@ const ROUTES: [string, RegExp][] = [
   ['/projects', /^projects$/i],
   ['/projects/pr1', /lattice dashboard v2/i],
   ['/time', /time/i],
+  ['/invoices', /^invoices$/i],
+  ['/invoices/i4', /^INV-\d{4}-0004$/],
   ['/knowledge', /knowledge/i],
   ['/knowledge/d1', /rate card 2026/i],
   ['/copilot', /copilot|how can i help/i],
@@ -33,7 +35,7 @@ describe('route smoke test (mock API)', () => {
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args)
     })
-    useAuthStore.getState().setAuth('mock-token', { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: 'UTC', createdAt: '2026-01-01T00:00:00Z' })
+    useAuthStore.getState().setAuth('mock-token', { id: 'u1', name: 'Alex Rivera', email: 'demo@freelancepilot.app', hourlyRate: 95, currency: 'USD', timezone: 'UTC', businessName: null, businessAddress: null, taxId: null, paymentInstructions: null, defaultTaxRate: 0, paymentTermsDays: 14, createdAt: '2026-01-01T00:00:00Z' })
   })
   afterAll(() => {
     vi.unstubAllGlobals()
@@ -78,6 +80,19 @@ describe('route smoke test (mock API)', () => {
     expect(useAuthStore.getState().token).toBe('mock-token')
     view.unmount()
   }, 10_000)
+
+  it('turns a project’s unbilled time into a draft invoice and locks the entries', async () => {
+    const view = mount('/projects/pr1')
+    fireEvent.click(await screen.findByRole('button', { name: /^create invoice$/i }, { timeout: 4000 }))
+    const dialog = await screen.findByRole('dialog', { name: /new invoice/i })
+    // The client is prefilled from the project's prospect and the unbilled time is previewed.
+    await waitFor(() => expect((within(dialog).getByLabelText(/^name/i) as HTMLInputElement).value).toBe('Tom Becker'), { timeout: 4000 })
+    await within(dialog).findByText(/of \d+ entries/i, {}, { timeout: 4000 })
+    fireEvent.click(within(dialog).getByRole('button', { name: /create draft/i }))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: /^INV-\d{4}-0006$/ })).toBeInTheDocument(), { timeout: 5000 })
+    expect(screen.getAllByText(/tracked time/i).length).toBeGreaterThan(0)
+    view.unmount()
+  }, 15_000)
 
   it('streams a copilot answer with tool steps and citation chips', async () => {
     const view = mount('/copilot')

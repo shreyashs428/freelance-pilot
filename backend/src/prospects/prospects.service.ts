@@ -10,6 +10,7 @@ import { cleanText, normalizeTags } from '../common/utils/text';
 import { toIso } from '../common/utils/time';
 import { FollowUp } from '../follow-ups/follow-up.entity';
 import { FollowUpsService, type FollowUpView } from '../follow-ups/follow-ups.service';
+import { Invoice } from '../invoices/invoice.entity';
 import { KnowledgeDoc } from '../knowledge/knowledge-doc.entity';
 import { addTombstones } from '../knowledge/tombstones';
 import { Project } from '../projects/project.entity';
@@ -296,6 +297,8 @@ export class ProspectsService {
       await m.update(Task, { userId: user.id, prospectId: p.id }, { prospectId: null, updatedAt: now });
       await m.update(Project, { userId: user.id, prospectId: p.id }, { prospectId: null, updatedAt: now });
       await m.update(KnowledgeDoc, { userId: user.id, prospectId: p.id }, { prospectId: null, updatedAt: now });
+      // Invoices keep their client snapshot (name, company, email) and simply lose the link.
+      await m.update(Invoice, { userId: user.id, prospectId: p.id }, { prospectId: null });
       await m.delete(Prospect, { userId: user.id, id: p.id });
       await addTombstones(m, user.id, 'activity', acts.map((a) => a.id));
       await addTombstones(m, user.id, 'prospect', [p.id]);

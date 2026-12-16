@@ -1,6 +1,7 @@
-import { ChevronLeft, ChevronRight, Clock, DollarSign, Play, Plus, Square, Trash2, Zap } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clock, DollarSign, Lock, Play, Plus, ReceiptText, Square, Trash2, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
 import { axisProps, ChartTooltip } from '@/components/chart-tooltip'
 import { Page, PageHeader } from '@/components/page'
@@ -197,8 +198,15 @@ function ManualEntryDialog({ open, onClose }: { open: boolean; onClose: () => vo
 function EntryRow({ e }: { e: TimeEntry }) {
   const del = useDeleteTimeEntry()
   const update = useUpdateTimeEntry()
+  const billed = !!e.invoiceId
   return (
-    <li className="group flex items-center gap-3 px-4 py-2.5 text-[13px] sm:px-5">
+    <motion.li
+      layout="position"
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0, transition: { duration: 0.18 } }}
+      className="group flex items-center gap-3 overflow-hidden px-4 py-2.5 text-[13px] sm:px-5"
+    >
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{e.taskTitle ?? e.description ?? 'Untitled'}</p>
         <p className="truncate text-[11px] text-fg-subtle">
@@ -209,22 +217,39 @@ function EntryRow({ e }: { e: TimeEntry }) {
       <span className="hidden text-xs tabular text-fg-subtle sm:inline">
         {formatTime(e.startedAt)} – {e.endedAt ? formatTime(e.endedAt) : 'now'}
       </span>
-      <Tooltip content={e.billable ? 'Billable — click to mark non-billable' : 'Non-billable — click to mark billable'}>
-        <button
-          type="button"
-          onClick={() => update.mutate({ id: e.id, patch: { billable: !e.billable } })}
-          className={cn('flex size-7 items-center justify-center rounded-md transition-colors', e.billable ? 'text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400' : 'text-fg-subtle hover:bg-surface-2')}
-          aria-label={e.billable ? 'Mark as non-billable' : 'Mark as billable'}
-          aria-pressed={e.billable}
-        >
-          <DollarSign className="size-4" />
-        </button>
-      </Tooltip>
+      {billed ? (
+        <Tooltip content="Billed — locked until it’s removed from the draft invoice">
+          <Link to={`/invoices/${e.invoiceId}`} className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-500/12 px-2 font-mono text-[11px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-500/25 hover:bg-emerald-500/20 dark:text-emerald-300">
+            <Lock className="size-3" />
+            <span className="hidden sm:inline">{e.invoiceNumber ?? 'Invoiced'}</span>
+          </Link>
+        </Tooltip>
+      ) : (
+        <Tooltip content={e.billable ? 'Billable — click to mark non-billable' : 'Non-billable — click to mark billable'}>
+          <button
+            type="button"
+            onClick={() => update.mutate({ id: e.id, patch: { billable: !e.billable } })}
+            className={cn('flex size-7 items-center justify-center rounded-md transition-colors', e.billable ? 'text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400' : 'text-fg-subtle hover:bg-surface-2')}
+            aria-label={e.billable ? 'Mark as non-billable' : 'Mark as billable'}
+            aria-pressed={e.billable}
+          >
+            <DollarSign className="size-4" />
+          </button>
+        </Tooltip>
+      )}
       <span className="w-16 text-right font-semibold tabular">{formatDuration(e.minutes)}</span>
-      <Button size="icon-xs" variant="ghost" aria-label="Delete entry" className="text-fg-subtle hover:text-rose-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100" onClick={() => del.mutate(e.id)} disabled={!e.endedAt}>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label="Delete entry"
+        title={billed ? 'Billed entries can’t be deleted' : undefined}
+        className="text-fg-subtle hover:text-rose-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+        onClick={() => del.mutate(e.id)}
+        disabled={!e.endedAt || billed}
+      >
         <Trash2 />
       </Button>
-    </li>
+    </motion.li>
   )
 }
 
@@ -259,6 +284,7 @@ export default function TimePage() {
   }, [list])
   const total = list.reduce((s, e) => s + e.minutes, 0)
   const billable = list.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0)
+  const uninvoiced = list.filter((e) => e.billable && e.endedAt && !e.invoiceId).reduce((s, e) => s + e.minutes, 0)
 
   return (
     <Page title="Time">
@@ -323,15 +349,21 @@ export default function TimePage() {
                 { icon: Clock, label: 'Total tracked', value: formatDuration(total) },
                 { icon: Zap, label: 'Billable', value: `${formatDuration(billable)} · ${total ? Math.round((billable / total) * 100) : 0}%` },
                 { icon: DollarSign, label: `Earnings @ ${formatCurrency(rate, currency)}/h`, value: formatCurrency((billable / 60) * rate, currency) },
-              ].map(({ icon: Icon, label, value }) => (
+                { icon: ReceiptText, label: 'Billable, not yet invoiced', value: formatDuration(uninvoiced), to: '/invoices' },
+              ].map(({ icon: Icon, label, value, to }) => (
                 <div key={label} className="flex items-center gap-3">
                   <span className="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent">
                     <Icon className="size-4" />
                   </span>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs text-fg-subtle">{label}</div>
                     <div className="text-base font-semibold tabular">{value}</div>
                   </div>
+                  {to && uninvoiced > 0 && (
+                    <Link to={to} className="text-xs font-medium text-accent hover:underline">
+                      Invoice
+                    </Link>
+                  )}
                 </div>
               ))}
             </CardBody>
@@ -345,18 +377,22 @@ export default function TimePage() {
             <EmptyState icon={<Clock />} title="No time this week" description="Start the timer above or log time manually." />
           </Card>
         ) : (
-          grouped.map(([day, items]) => (
-            <Card key={day}>
-              <div className="flex items-center justify-between border-b border-border px-4 py-2.5 sm:px-5">
-                <h3 className="text-[13px] font-semibold">{formatDayHeading(day)}</h3>
-                <span className="text-[13px] font-semibold tabular text-fg-muted">{formatDuration(items.reduce((s, e) => s + e.minutes, 0))}</span>
-              </div>
-              <ul className="divide-y divide-border">
-                {items.map((e) => (
-                  <EntryRow key={e.id} e={e} />
-                ))}
-              </ul>
-            </Card>
+          grouped.map(([day, items], i) => (
+            <motion.div key={day} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: Math.min(i, 6) * 0.04, duration: 0.25 } }}>
+              <Card>
+                <div className="flex items-center justify-between border-b border-border px-4 py-2.5 sm:px-5">
+                  <h3 className="text-[13px] font-semibold">{formatDayHeading(day)}</h3>
+                  <span className="text-[13px] font-semibold tabular text-fg-muted">{formatDuration(items.reduce((s, e) => s + e.minutes, 0))}</span>
+                </div>
+                <ul className="divide-y divide-border">
+                  <AnimatePresence initial={false}>
+                    {items.map((e) => (
+                      <EntryRow key={e.id} e={e} />
+                    ))}
+                  </AnimatePresence>
+                </ul>
+              </Card>
+            </motion.div>
           ))
         )}
       </div>

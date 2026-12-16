@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'motion/react'
-import { AlarmClock, Briefcase, CalendarCheck, CheckCircle2, Clock, DollarSign, ListTodo, Plus, Scale, Trophy } from 'lucide-react'
+import { AlarmClock, Briefcase, CalendarCheck, CheckCircle2, Clock, DollarSign, ListTodo, Plus, ReceiptText, Scale, Trophy } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Page } from '@/components/page'
 import { Stagger, StaggerItem } from '@/components/motion'
@@ -10,6 +10,7 @@ import { FollowUpRow } from '@/features/follow-ups/follow-up-row'
 import { ACTIVITY_ICON, ICON_TONE } from '@/features/prospects/activity-timeline'
 import { DueLabel, PriorityBadge } from '@/features/tasks/task-badges'
 import { useToggleTaskDone } from '@/features/tasks/hooks'
+import { useCountUp } from '@/hooks/use-count-up'
 import { api, errorMessage } from '@/lib/api'
 import { ACTIVITY_LABELS } from '@/lib/constants'
 import { formatCurrency, formatDuration, formatRelativeTime, greeting, toISODate } from '@/lib/format'
@@ -74,6 +75,58 @@ function Stats({ d, currency }: { d: DashboardData; currency: string }) {
         />
       </StaggerItem>
     </Stagger>
+  )
+}
+
+function ReceivablesCard({ d, currency }: { d: DashboardData['invoices']; currency: string }) {
+  const animated = useCountUp(d.outstanding)
+  const openCreate = useUiStore((s) => s.openCreate)
+  const nothing = !d.outstanding && !d.unbilledMinutes && !d.paidThisMonth && !d.draftCount
+  return (
+    <Card className="relative overflow-hidden">
+      <div className="pointer-events-none absolute -right-10 -top-12 size-40 rounded-full bg-emerald-500/10 blur-2xl" aria-hidden="true" />
+      <CardHeader title="Getting paid" icon={<ReceiptText />} action={<Link to="/invoices" className="text-xs font-medium text-accent hover:underline">Invoices</Link>} />
+      {nothing ? (
+        <EmptyState
+          compact
+          icon={<ReceiptText />}
+          title="No invoices yet"
+          description="Track billable time, then turn it into an invoice in two clicks."
+          action={
+            <Button size="sm" variant="subtle" onClick={() => openCreate('invoice')}>
+              New invoice
+            </Button>
+          }
+        />
+      ) : (
+        <div className="space-y-3 px-4 pb-4 sm:px-5">
+          <div>
+            <p className="text-xs text-fg-subtle">Outstanding</p>
+            <p className="text-2xl font-semibold tracking-tight tabular" aria-label={`Outstanding: ${formatCurrency(d.outstanding, currency)}`}>
+              <span aria-hidden="true">{formatCurrency(animated, currency)}</span>
+            </p>
+            <p className="text-[11px] text-fg-subtle">
+              {d.outstandingCount} open invoice{d.outstandingCount === 1 ? '' : 's'}
+              {d.draftCount ? ` · ${d.draftCount} draft${d.draftCount === 1 ? '' : 's'}` : ''}
+            </p>
+          </div>
+          <dl className="grid grid-cols-3 gap-2 text-[13px]">
+            <Link to="/invoices?status=overdue" className={cn('rounded-lg p-2 transition-colors hover:bg-surface-2', d.overdueCount ? 'bg-rose-500/8' : 'bg-surface-2/50')}>
+              <dt className="text-[11px] text-fg-subtle">Overdue</dt>
+              <dd className={cn('font-semibold tabular', d.overdueCount && 'text-rose-600 dark:text-rose-400')}>{formatCurrency(d.overdue, currency, { compact: d.overdue >= 10_000 })}</dd>
+            </Link>
+            <div className="rounded-lg bg-surface-2/50 p-2">
+              <dt className="text-[11px] text-fg-subtle">Paid (month)</dt>
+              <dd className="font-semibold tabular text-emerald-600 dark:text-emerald-400">{formatCurrency(d.paidThisMonth, currency, { compact: d.paidThisMonth >= 10_000 })}</dd>
+            </div>
+            <Link to="/invoices" className="rounded-lg bg-surface-2/50 p-2 transition-colors hover:bg-surface-2">
+              <dt className="text-[11px] text-fg-subtle">Unbilled</dt>
+              <dd className="font-semibold tabular">{formatDuration(d.unbilledMinutes)}</dd>
+            </Link>
+          </dl>
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -221,9 +274,9 @@ export default function DashboardPage() {
               <TodayTasks tasks={data.todayTasks} />
               <div className="grid gap-4 md:grid-cols-2">
                 <Card>
-                  <CardHeader title="Revenue won" description="Last 6 months" />
+                  <CardHeader title="Revenue" description="Won vs. collected, last 6 months" />
                   <div className="px-2 pb-3">
-                    <RevenueChart data={data.revenue.wonByMonth} currency={currency} />
+                    <RevenueChart won={data.revenue.wonByMonth} paid={data.revenue.paidByMonth} currency={currency} />
                   </div>
                 </Card>
                 <Card>
@@ -235,6 +288,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="space-y-4">
+              {data.invoices && <ReceivablesCard d={data.invoices} currency={currency} />}
               <Card>
                 <CardHeader title="Pipeline by stage" description={`${formatCurrency(data.prospects.pipelineValue, currency)} open`} action={<Link to="/prospects" className="text-xs font-medium text-accent hover:underline">View</Link>} />
                 <div className="px-4 pb-4">

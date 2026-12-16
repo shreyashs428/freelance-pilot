@@ -33,6 +33,8 @@ export function useStartTimer() {
         endedAt: null,
         minutes: 0,
         billable: input.billable ?? true,
+        invoiceId: null,
+        invoiceNumber: null,
         createdAt: new Date().toISOString(),
       }
       qc.setQueryData(qk.timer, optimistic)

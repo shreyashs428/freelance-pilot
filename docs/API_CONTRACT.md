@@ -12,6 +12,8 @@ All JSON is camelCase. Timestamps are ISO-8601 strings (UTC, e.g. `2026-12-16T09
 
 Errors from the backend: `{ "statusCode": 400, "message": "text or string[]", "error": "Bad Request" }`.
 
+Every `/api` response carries `Cache-Control: no-store` (per-user data must not be cached by browsers or proxies); the chat SSE stream uses `no-cache, no-transform`.
+
 Auth: `Authorization: Bearer <accessToken>` on every `/api` route except `/api/auth/register`, `/api/auth/login`, `/api/health`.
 
 ---
@@ -25,11 +27,17 @@ Auth: `Authorization: Bearer <accessToken>` on every `/api` route except `/api/a
 - `ActivityType`: `note | call | email | meeting | proposal | stage_change`
 - `FollowUpChannel`: `email | call | linkedin | meeting | other`
 - `ProjectStatus`: `planning | active | on_hold | completed | cancelled`
+- `InvoiceStatus` (stored): `draft | sent | paid`; as returned it may also be `overdue` (a `sent` invoice whose `dueDate` is before today in the user's timezone)
+- `InvoiceFilter` (`GET /api/invoices?status=`): `draft | sent | overdue | paid | outstanding` (`sent` = not yet due; `outstanding` = sent incl. overdue)
 
 ## Entities (as returned by the API)
 
 ```ts
-User { id, name, email, hourlyRate: number, currency: string /* 'USD' */, timezone: string /* IANA, default 'UTC' */, createdAt }
+User { id, name, email, hourlyRate: number, currency: string /* 'USD' */, timezone: string /* IANA, default 'UTC' */,
+  // billing profile (printed on invoices; defaults for new invoices):
+  businessName: string|null, businessAddress: string|null /* multi-line */, taxId: string|null, paymentInstructions: string|null,
+  defaultTaxRate: number /* percent 0-100, default 0 */, paymentTermsDays: number /* 0-365, default 14 */,
+  createdAt }
 
 Task {
   id, title, description: string|null, status: TaskStatus, priority: TaskPriority,
@@ -66,7 +74,8 @@ Project {
 }
 
 TimeEntry { id, description: string|null, taskId: string|null, taskTitle: string|null, projectId: string|null, projectName: string|null,
-  startedAt, endedAt: string|null /* null = running */, minutes: number, billable: boolean, createdAt }
+  startedAt, endedAt: string|null /* null = running */, minutes: number, billable: boolean,
+  invoiceId: string|null, invoiceNumber: string|null /* set once billed on an invoice; billed entries are locked */, createdAt }
 
 Conversation { id, title, createdAt, updatedAt }
 ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, events: AgentEvent[] /* tool calls etc. for assistant msgs */, createdAt }
@@ -79,7 +88,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `POST /api/auth/register` `{ name, email, password (min 8) }` → `{ accessToken, user }`
 - `POST /api/auth/login` `{ email, password }` → `{ accessToken, user }`
 - `GET /api/auth/me` → `User`
-- `PATCH /api/auth/me` `{ name?, hourlyRate?, currency?, timezone? }` → `User`
+- `PATCH /api/auth/me` `{ name?, hourlyRate?, currency?, timezone?, businessName?, businessAddress?, taxId?, paymentInstructions?, defaultTaxRate? (0-100), paymentTermsDays? (int 0-365) }` → `User`
 - `POST /api/auth/demo` → `{ accessToken, user }` creates/resets a demo account filled with sample data (only when `ALLOW_DEMO=true`, default true in dev)
 
 ### Tasks
@@ -115,7 +124,7 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 ### Time tracking
 - `GET /api/time-entries?from=YYYY-MM-DD&to=YYYY-MM-DD&projectId=&taskId=` → `TimeEntry[]` (newest first)
 - `POST /api/time-entries` `{ description?, taskId?, projectId?, startedAt, endedAt, billable? }` → `TimeEntry` (manual entry)
-- `PATCH /api/time-entries/:id`, `DELETE /api/time-entries/:id`
+- `PATCH /api/time-entries/:id`, `DELETE /api/time-entries/:id` — on a **billed** entry (`invoiceId` set) only `description` may change; changing times/billable/task/project or deleting returns `409` (remove its line from the draft invoice, or delete the draft, first)
 - `GET /api/time-entries/running` → `TimeEntry | null`
 - `POST /api/time-entries/start` `{ description?, taskId?, projectId?, billable? }` → `TimeEntry` (stops any running timer first)
 - `POST /api/time-entries/stop` → `TimeEntry | null`
@@ -129,7 +138,9 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
                byStage: { stage: ProspectStage, count: number, value: number }[] },
   followUps: { dueToday, overdue, upcoming: FollowUp[] /* next 5 pending */ },
   time: { minutesThisWeek, billableMinutesThisWeek, earningsThisWeek, byDay: { date: string, minutes: number }[] /* last 7 days */ },
-  revenue: { wonThisMonth, wonByMonth: { month: 'YYYY-MM', value: number }[] /* last 6 months */ },
+  revenue: { wonThisMonth, wonByMonth: { month: 'YYYY-MM', value: number }[] /* last 6 months */,
+             paidByMonth: { month: 'YYYY-MM', value: number }[] /* invoice totals by paid month, same 6 months */ },
+  invoices: { outstanding, outstandingCount, overdue, overdueCount, paidThisMonth, draftCount, unbilledAmount, unbilledMinutes },
   todayTasks: Task[] /* open, due today or overdue, max 8 */,
   recentActivity: (Activity & { prospectName: string })[] /* max 8 */
 }
@@ -182,9 +193,9 @@ Every request except `/health` must carry `X-Internal-Key: <AI_SERVICE_KEY>` (sh
 - `POST /v1/draft-email` `{ userToken, prospectId, purpose, notes?, user? }`
 
 ### Agent tools (names are stable; the frontend shows friendly labels)
-Read: `get_dashboard`, `list_tasks`, `get_task`, `list_prospects`, `get_prospect`, `list_follow_ups`, `list_projects`, `list_time_entries`, `search`
-Write: `create_task`, `update_task`, `complete_task`, `create_subtasks`, `create_prospect`, `update_prospect`, `move_prospect_stage`, `log_activity`, `schedule_follow_up`, `complete_follow_up`, `create_project`, `update_project`, `start_timer`, `stop_timer`, `log_time`
-Needs confirmation (emits `confirm` instead of running): `delete_task`, `delete_prospect`, `delete_project`, `bulk_update_tasks`
+Read: `get_dashboard`, `list_tasks`, `get_task`, `list_prospects`, `get_prospect`, `list_follow_ups`, `list_projects`, `list_time_entries`, `search`, `get_receivables`, `list_invoices`, `get_invoice`, `get_unbilled_time`
+Write: `create_task`, `update_task`, `complete_task`, `create_subtasks`, `create_prospect`, `update_prospect`, `move_prospect_stage`, `log_activity`, `schedule_follow_up`, `complete_follow_up`, `create_project`, `update_project`, `start_timer`, `stop_timer`, `log_time`, `create_invoice` (always a draft), `update_invoice_status`
+Needs confirmation (emits `confirm` instead of running): `delete_task`, `delete_prospect`, `delete_project`, `bulk_update_tasks`, `delete_invoice` (drafts only)
 Pure LLM (no backend write): `draft_email`, `plan_day`
 
 ---
@@ -230,3 +241,69 @@ RetrievedChunk { chunkId, corpusId, sourceType, entityId, title, text /* chunk t
 
 ### AI service routes
 - `POST /v1/rag/sync {userToken}` · `POST /v1/rag/reindex {userToken}` · `GET|POST /v1/rag/stats {userToken}` · `POST /v1/rag/search {userToken, query, k?, sourceTypes?}`
+
+---
+
+## Invoices & receivables (Round 1)
+
+### Entities
+```ts
+InvoiceItem { id, description: string, quantity: number /* hours for time lines */, unitPrice: number, amount: number /* round2(quantity × unitPrice) */,
+  source: 'time' | 'manual', minutes: number|null /* tracked minutes behind a time line */ }
+
+Invoice {
+  id, number: string /* INV-YYYY-NNNN, sequential per user per issue year */, status: InvoiceStatus | 'overdue',
+  prospectId: string|null, projectId: string|null, projectName: string|null,
+  // client snapshot taken at creation (survives deleting the prospect):
+  clientName: string, clientCompany: string|null, clientEmail: string|null, clientAddress: string|null,
+  issueDate: 'YYYY-MM-DD', dueDate: 'YYYY-MM-DD', currency: string,
+  taxRate: number /* percent */, discount: number /* absolute, before tax */,
+  subtotal: number, taxAmount: number /* round2((subtotal − discount) × taxRate / 100) */, total: number,
+  amountDue: number /* total, or 0 when paid */, daysOverdue: number,
+  notes: string|null, sentAt: string|null, paidAt: string|null,
+  itemCount: number, billedMinutes: number, createdAt, updatedAt
+}
+
+InvoiceDetail extends Invoice {
+  items: InvoiceItem[] /* ordered */,
+  from: { name, email, businessName, businessAddress, taxId, paymentInstructions } /* the user's current billing profile */,
+  timeEntries: TimeEntry[] /* entries billed on this invoice, oldest first */
+}
+
+UnbilledView { minutes, amount, entryCount,
+  groups: { projectId, projectName, prospectId, prospectName, minutes, amount, entryCount, rate, oldestStartedAt }[],
+  entries?: (TimeEntry & { rate: number, amount: number })[] /* newest first, max 500 */ }
+
+InvoiceSummary { currency, outstanding, outstandingCount, overdue, overdueCount, draftTotal, draftCount, paidThisMonth,
+  paidByMonth: { month: 'YYYY-MM', value }[] /* last 6 months */,
+  unbilled: { minutes, amount, entryCount },
+  byClient: { key, clientName, clientCompany, prospectId, outstanding, overdue, invoiceCount, oldestDueDate, maxDaysOverdue }[] /* most overdue first */ }
+```
+
+Unbilled time = billable, finished entries with `minutes > 0` and no `invoiceId`. Rates: the project's `hourlyRate`, else the user's.
+
+### Routes
+- `GET /api/invoices?status=&prospectId=&projectId=&q=` → `Invoice[]` (newest issue date first; `q` matches number, client name or company)
+- `GET /api/invoices/summary` → `InvoiceSummary` (who owes what; drives the Invoices page and the dashboard)
+- `GET /api/invoices/unbilled?projectId=&prospectId=&from=&to=&entries=true|false` → `UnbilledView` (`prospectId` covers the client's projects and tasks; `from`/`to` are local days)
+- `POST /api/invoices` → `InvoiceDetail` (always created as `draft`). Body:
+  `{ prospectId?, projectId?, clientName?, clientCompany?, clientEmail?, clientAddress?, issueDate? (default today), dueDate? (default issue + paymentTermsDays), taxRate? (default user.defaultTaxRate), discount?, notes?,
+     items?: { description, quantity, unitPrice }[] /* fixed lines */,
+     timeEntryIds?: string[] /* bill exactly these */ | includeUnbilledTime?: boolean /* bill all unbilled time in scope; needs projectId or prospectId */, from?, to? }`
+  - Time is grouped into one line per task at a rate (task-less time: one line per project at a rate), quantity = hours rounded to 2 decimals.
+  - `400` when there is nothing to bill, no client name (and no prospect), `dueDate < issueDate`, or the discount exceeds the subtotal. `409` when an explicit entry is already invoiced, still running or not billable.
+- `GET /api/invoices/:id` → `InvoiceDetail`
+- `PATCH /api/invoices/:id` `{ status?, paidAt?, clientName?, clientCompany?, clientEmail?, clientAddress?, issueDate?, dueDate?, taxRate?, discount?, notes?, items?: { id?, description, quantity, unitPrice }[] }` → `InvoiceDetail`
+  - Content fields (client, issue date, tax, discount, items) are editable only while the invoice is (or is being reverted to) a draft → else `409`.
+  - `items` replaces all lines; pass an existing `id` to keep a time line linked to its entries — time lines left out release their entries (unbilled again).
+  - Transitions: `draft → sent | paid`, `sent → paid | draft`, `paid → sent`; others `409`. `paidAt` (≤ now) only with `paid`; it defaults to now.
+- `DELETE /api/invoices/:id` → `{ ok: true }` — drafts only (`409` otherwise); releases its time entries.
+- Deleting a prospect or project keeps its invoices (the link is set to `null`; the client snapshot stays).
+
+### Agent tools (AI service)
+- `get_receivables` — "who owes me money": totals, per-client balances (most overdue first) and the open invoices.
+- `list_invoices { status?, prospectId?, projectId?, q? }`, `get_invoice { invoiceId }`, `get_unbilled_time { projectId?, prospectId?, from?, to? }`
+- `create_invoice { projectId?, prospectId?, includeUnbilledTime?, from?, to?, items?, clientName?, clientCompany?, clientEmail?, issueDate?, dueDate?, taxRate?, discount?, notes? }` — creates a **draft**; with a project/client scope and no items it bills the unbilled time.
+- `update_invoice_status { invoiceId, status: 'draft'|'sent'|'paid', paidAt?: 'YYYY-MM-DD' | ISO-8601 }` (a bare date means noon in the user's timezone)
+- `delete_invoice { invoiceId }` — needs confirmation; drafts only.
+

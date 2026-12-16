@@ -20,6 +20,12 @@ import type {
   FollowUpStatusFilter,
   HealthResponse,
   ID,
+  Invoice,
+  InvoiceDetail,
+  InvoiceFilters,
+  InvoiceInput,
+  InvoicePatch,
+  InvoiceSummary,
   KnowledgeDoc,
   KnowledgeDocSummary,
   KnowledgeFilters,
@@ -48,7 +54,10 @@ import type {
   TimeEntry,
   TimeEntryFilters,
   TimeEntryInput,
+  UnbilledFilters,
+  UnbilledView,
   User,
+  BillingProfile,
 } from '@/types'
 
 export const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`
@@ -220,7 +229,7 @@ export const api = {
       post<AuthResponse>('/auth/register', body, { auth: false }),
     demo: () => post<AuthResponse>('/auth/demo', undefined, { auth: false }),
     me: () => get<User>('/auth/me'),
-    updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone'>>) =>
+    updateMe: (body: Partial<Pick<User, 'name' | 'hourlyRate' | 'currency' | 'timezone'> & BillingProfile>) =>
       patch<User>('/auth/me', body),
   },
 
@@ -268,6 +277,16 @@ export const api = {
     running: () => get<TimeEntry | null>('/time-entries/running'),
     start: (body: StartTimerInput = {}) => post<TimeEntry>('/time-entries/start', body),
     stop: () => post<TimeEntry | null>('/time-entries/stop'),
+  },
+
+  invoices: {
+    list: (filters: InvoiceFilters = {}) => get<Invoice[]>('/invoices', { query: { ...filters } }),
+    get: (id: ID) => get<InvoiceDetail>(`/invoices/${enc(id)}`),
+    create: (body: InvoiceInput) => post<InvoiceDetail>('/invoices', body),
+    update: (id: ID, body: InvoicePatch) => patch<InvoiceDetail>(`/invoices/${enc(id)}`, body),
+    remove: (id: ID) => del(`/invoices/${enc(id)}`),
+    summary: () => get<InvoiceSummary>('/invoices/summary'),
+    unbilled: (filters: UnbilledFilters = {}) => get<UnbilledView>('/invoices/unbilled', { query: { ...filters } }),
   },
 
   dashboard: () => get<DashboardData>('/dashboard'),

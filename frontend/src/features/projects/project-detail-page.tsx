@@ -1,9 +1,11 @@
-import { ArrowLeft, Clock, MoreHorizontal, Pencil, Play, Trash2, UserRound } from 'lucide-react'
+import { ArrowLeft, Clock, Lock, MoreHorizontal, Pencil, Play, ReceiptText, Trash2, UserRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Page } from '@/components/page'
 import { Stagger, StaggerItem } from '@/components/motion'
 import { Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, DropdownMenu, EmptyState, ProgressRing, Skeleton } from '@/components/ui'
+import { useInvoices, useUnbilled } from '@/features/invoices/hooks'
+import { InvoiceStatusBadge } from '@/features/invoices/status'
 import { useTasks } from '@/features/tasks/hooks'
 import { QuickAdd } from '@/features/tasks/quick-add'
 import { TaskBoard } from '@/features/tasks/task-board'
@@ -13,6 +15,7 @@ import { PROJECT_STATUS_META } from '@/lib/constants'
 import { formatCurrency, formatDuration, formatShortDate, formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
+import { useUiStore } from '@/stores/ui'
 import { useDeleteProject, useProject } from './hooks'
 import { projectEarnings } from './project-card'
 import { ProjectFormDialog } from './project-form-dialog'
@@ -40,6 +43,9 @@ export default function ProjectDetailPage() {
   const entries = useTimeEntries(id ? { projectId: id } : {})
   const start = useStartTimer()
   const del = useDeleteProject()
+  const openCreate = useUiStore((s) => s.openCreate)
+  const unbilled = useUnbilled({ projectId: id, entries: false }, !!id)
+  const invoices = useInvoices(id ? { projectId: id } : {})
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -115,6 +121,7 @@ export default function ProjectDetailPage() {
                   label="Project actions"
                   items={[
                     { label: 'Edit project', icon: <Pencil />, onSelect: () => setEditOpen(true) },
+                    { label: 'Create invoice', icon: <ReceiptText />, onSelect: () => openCreate('invoice', { projectId: p.id, prospectId: p.prospectId ?? undefined }) },
                     { type: 'separator' },
                     { label: 'Delete project', icon: <Trash2 />, danger: true, onSelect: () => setConfirmDelete(true) },
                   ]}
@@ -128,6 +135,23 @@ export default function ProjectDetailPage() {
             </CardBody>
           </Card>
         </StaggerItem>
+
+        {(unbilled.data?.minutes ?? 0) > 0 && (
+          <StaggerItem>
+            <div className="flex flex-col gap-3 rounded-xl border border-accent/25 bg-gradient-to-r from-indigo-500/10 via-violet-500/5 to-transparent px-4 py-3 sm:flex-row sm:items-center">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                <ReceiptText className="size-4" />
+              </span>
+              <p className="flex-1 text-[13px]">
+                <span className="font-semibold tabular">{formatDuration(unbilled.data!.minutes)}</span> of billable time isn’t invoiced yet
+                <span className="text-fg-muted tabular"> · ≈ {formatCurrency(unbilled.data!.amount, currency)}</span>
+              </p>
+              <Button size="sm" variant="primary" leftIcon={<ReceiptText />} onClick={() => openCreate('invoice', { projectId: p.id, prospectId: p.prospectId ?? undefined })}>
+                Create invoice
+              </Button>
+            </div>
+          </StaggerItem>
+        )}
 
         <StaggerItem className="space-y-3">
           <div className="flex items-center justify-between">
@@ -153,6 +177,12 @@ export default function ProjectDetailPage() {
                         {formatTime(e.startedAt)}–{e.endedAt ? formatTime(e.endedAt) : 'now'}
                       </span>
                       {!e.billable && <Badge>Non-billable</Badge>}
+                      {e.invoiceId && (
+                        <Link to={`/invoices/${e.invoiceId}`} className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 hover:underline dark:text-emerald-300">
+                          <Lock className="size-3" />
+                          {e.invoiceNumber}
+                        </Link>
+                      )}
                       <span className="w-14 text-right font-medium tabular">{formatDuration(e.minutes)}</span>
                     </li>
                   ))}
@@ -161,6 +191,27 @@ export default function ProjectDetailPage() {
             </CardBody>
           </Card>
         </StaggerItem>
+        {(invoices.data?.length ?? 0) > 0 && (
+          <StaggerItem>
+            <Card>
+              <CardHeader title="Invoices" icon={<ReceiptText />} description={`${formatCurrency((invoices.data ?? []).filter((i) => i.status === 'paid').reduce((s, i) => s + i.total, 0), currency)} paid`} />
+              <CardBody className="pt-1">
+                <ul className="divide-y divide-border">
+                  {(invoices.data ?? []).map((inv) => (
+                    <li key={inv.id}>
+                      <Link to={`/invoices/${inv.id}`} className="flex items-center gap-3 py-2 text-[13px] hover:text-accent">
+                        <span className="font-mono text-xs">{inv.number}</span>
+                        <span className="flex-1 truncate text-xs text-fg-subtle">{formatShortDate(inv.issueDate)}</span>
+                        <InvoiceStatusBadge status={inv.status} />
+                        <span className="w-24 text-right font-medium tabular">{formatCurrency(inv.total, inv.currency, { cents: true })}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </CardBody>
+            </Card>
+          </StaggerItem>
+        )}
       </Stagger>
       <ProjectFormDialog open={editOpen} onClose={() => setEditOpen(false)} project={p} />
       <ConfirmDialog

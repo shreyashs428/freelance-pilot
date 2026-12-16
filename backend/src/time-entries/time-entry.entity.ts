@@ -1,5 +1,6 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { OwnedRow } from '../common/database/base.entity';
+import { Invoice } from '../invoices/invoice.entity';
 import { Project } from '../projects/project.entity';
 import { Task } from '../tasks/task.entity';
 
@@ -38,4 +39,17 @@ export class TimeEntry extends OwnedRow {
 
   @Column({ type: 'boolean', default: true })
   billable: boolean;
+
+  /** Set once the entry is billed: it is then locked until the invoice is deleted or the line removed. */
+  @Index()
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  invoiceId: string | null;
+
+  @ManyToOne(() => Invoice, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'invoiceId' })
+  invoice?: Invoice | null;
+
+  /** The invoice line this entry was rolled into. */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  invoiceItemId: string | null;
 }

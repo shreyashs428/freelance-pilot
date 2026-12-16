@@ -6,6 +6,7 @@ import { round2 } from '../common/utils/text';
 import { addDays, lastNDays, lastNMonths, localClock, localDate, startOfLocalDay } from '../common/utils/time';
 import { FollowUp } from '../follow-ups/follow-up.entity';
 import { FollowUpsService, type FollowUpView } from '../follow-ups/follow-ups.service';
+import { InvoicesService } from '../invoices/invoices.service';
 import { Project } from '../projects/project.entity';
 import { Activity } from '../prospects/activity.entity';
 import { Prospect } from '../prospects/prospect.entity';
@@ -30,7 +31,17 @@ export interface DashboardView {
   };
   followUps: { dueToday: number; overdue: number; upcoming: FollowUpView[] };
   time: { minutesThisWeek: number; billableMinutesThisWeek: number; earningsThisWeek: number; byDay: { date: string; minutes: number }[] };
-  revenue: { wonThisMonth: number; wonByMonth: { month: string; value: number }[] };
+  revenue: { wonThisMonth: number; wonByMonth: { month: string; value: number }[]; paidByMonth: { month: string; value: number }[] };
+  invoices: {
+    outstanding: number;
+    outstandingCount: number;
+    overdue: number;
+    overdueCount: number;
+    paidThisMonth: number;
+    draftCount: number;
+    unbilledAmount: number;
+    unbilledMinutes: number;
+  };
   todayTasks: TaskView[];
   recentActivity: (ActivityView & { prospectName: string })[];
 }
@@ -47,6 +58,7 @@ export class DashboardService {
     private readonly db: DbService,
     private readonly tasksService: TasksService,
     private readonly followUpsService: FollowUpsService,
+    private readonly invoicesService: InvoicesService,
   ) {}
 
   async get(user: User, now: Date = new Date()): Promise<DashboardView> {
@@ -118,9 +130,10 @@ export class DashboardService {
       }
     }
 
-    const [todayTasks, upcoming] = await Promise.all([
+    const [todayTasks, upcoming, billing] = await Promise.all([
       this.tasksService.present(userId, todayTaskRows),
       this.followUpsService.present(userId, upcomingRows),
+      this.invoicesService.summary(user, now),
     ]);
     const prospectNames = new Map(prospects.map((p) => [p.id, p.name]));
 
@@ -159,6 +172,17 @@ export class DashboardService {
       revenue: {
         wonThisMonth: round2(wonByMonth.get(clock.month) ?? 0),
         wonByMonth: months.map((month) => ({ month, value: round2(wonByMonth.get(month) ?? 0) })),
+        paidByMonth: billing.paidByMonth,
+      },
+      invoices: {
+        outstanding: billing.outstanding,
+        outstandingCount: billing.outstandingCount,
+        overdue: billing.overdue,
+        overdueCount: billing.overdueCount,
+        paidThisMonth: billing.paidThisMonth,
+        draftCount: billing.draftCount,
+        unbilledAmount: billing.unbilled.amount,
+        unbilledMinutes: billing.unbilled.minutes,
       },
       todayTasks,
       recentActivity: recent.map((a) => ({ ...toActivityView(a), prospectName: prospectNames.get(a.prospectId) ?? '' })),

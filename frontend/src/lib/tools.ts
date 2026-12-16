@@ -21,6 +21,10 @@ export const TOOL_META: Record<string, ToolMeta> = {
   list_follow_ups: read('Checking follow-ups', 'Checked follow-ups'),
   list_projects: read('Looking at your projects', 'Looked at your projects'),
   list_time_entries: read('Reading your time log', 'Read your time log'),
+  get_receivables: read('Checking who owes you money', 'Checked who owes you money'),
+  list_invoices: read('Looking through your invoices', 'Looked through your invoices'),
+  get_invoice: read('Opening an invoice', 'Opened an invoice'),
+  get_unbilled_time: read('Finding unbilled time', 'Found unbilled time'),
   search: { pending: 'Searching your workspace', done: 'Searched your workspace', icon: 'search' },
   search_knowledge: { pending: 'Searching your knowledge base', done: 'Searched your knowledge base', icon: 'search' },
 
@@ -54,10 +58,13 @@ export const TOOL_META: Record<string, ToolMeta> = {
   start_timer: { pending: 'Starting a timer', done: 'Started a timer', invalidates: SCOPES.time, icon: 'timer' },
   stop_timer: { pending: 'Stopping the timer', done: 'Stopped the timer', invalidates: SCOPES.time, icon: 'timer' },
   log_time: { pending: 'Logging time', done: 'Logged time', invalidates: SCOPES.time, icon: 'timer' },
+  create_invoice: { pending: 'Drafting an invoice', done: 'Drafted an invoice', invalidates: SCOPES.invoices, icon: 'write' },
+  update_invoice_status: { pending: 'Updating an invoice', done: 'Updated an invoice', invalidates: SCOPES.invoices, icon: 'write' },
 
   delete_task: { pending: 'Deleting a task', done: 'Deleted a task', invalidates: SCOPES.tasks, icon: 'danger' },
   delete_prospect: { pending: 'Deleting a prospect', done: 'Deleted a prospect', invalidates: SCOPES.prospects, icon: 'danger' },
   delete_project: { pending: 'Deleting a project', done: 'Deleted a project', invalidates: SCOPES.projects, icon: 'danger' },
+  delete_invoice: { pending: 'Deleting a draft invoice', done: 'Deleted a draft invoice', invalidates: SCOPES.invoices, icon: 'danger' },
   bulk_update_tasks: { pending: 'Updating tasks', done: 'Updated tasks', invalidates: SCOPES.tasks, icon: 'danger' },
 
   draft_email: { pending: 'Drafting an email', done: 'Drafted an email', icon: 'ai' },

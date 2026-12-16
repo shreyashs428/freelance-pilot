@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { DbService } from '../common/database/db.service';
@@ -7,6 +7,7 @@ import type { OkResponse } from '../common/types';
 import { idsOf } from '../common/utils/sql';
 import { cleanText } from '../common/utils/text';
 import { addDays, minutesBetween, safeTimezone, startOfLocalDay, toIso } from '../common/utils/time';
+import { Invoice } from '../invoices/invoice.entity';
 import { Project } from '../projects/project.entity';
 import { Task } from '../tasks/task.entity';
 import type { User } from '../users/user.entity';
@@ -25,6 +26,9 @@ export interface TimeEntryView {
   endedAt: string | null;
   minutes: number;
   billable: boolean;
+  /** Set when the entry has been billed; billed entries are locked. */
+  invoiceId: string | null;
+  invoiceNumber: string | null;
   createdAt: string;
 }
 
@@ -41,12 +45,15 @@ export class TimeEntriesService {
     if (!rows.length) return [];
     const taskIds = idsOf(rows, (e) => e.taskId);
     const projectIds = idsOf(rows, (e) => e.projectId);
-    const [tasks, projects] = await Promise.all([
+    const invoiceIds = idsOf(rows, (e) => e.invoiceId);
+    const [tasks, projects, invoices] = await Promise.all([
       taskIds.length ? manager.find(Task, { select: { id: true, title: true }, where: { userId, id: In(taskIds) } }) : [],
       projectIds.length ? manager.find(Project, { select: { id: true, name: true }, where: { userId, id: In(projectIds) } }) : [],
+      invoiceIds.length ? manager.find(Invoice, { select: { id: true, number: true }, where: { userId, id: In(invoiceIds) } }) : [],
     ]);
     const titles = new Map(tasks.map((t) => [t.id, t.title]));
     const names = new Map(projects.map((p) => [p.id, p.name]));
+    const numbers = new Map(invoices.map((v) => [v.id, v.number]));
     const now = new Date();
     return rows.map((e) => ({
       id: e.id,
@@ -59,6 +66,8 @@ export class TimeEntriesService {
       endedAt: e.endedAt,
       minutes: entryMinutes(e, now),
       billable: !!e.billable,
+      invoiceId: e.invoiceId ?? null,
+      invoiceNumber: e.invoiceId ? (numbers.get(e.invoiceId) ?? null) : null,
       createdAt: e.createdAt,
     }));
   }
@@ -125,6 +134,10 @@ export class TimeEntriesService {
   async update(user: User, id: string, dto: UpdateTimeEntryDto): Promise<TimeEntryView> {
     return this.db.write(async (m) => {
       const e = await findOwned(m, TimeEntry, user.id, id, 'Time entry');
+      if (e.invoiceId) {
+        const locked = (['startedAt', 'endedAt', 'billable', 'taskId', 'projectId'] as const).filter((k) => dto[k] !== undefined);
+        if (locked.length) await this.throwBilled(m, user.id, e.invoiceId, `change its ${locked.join(', ')}`);
+      }
       Object.assign(e, await this.resolveLinks(m, user.id, dto, e));
       if (dto.description !== undefined) e.description = cleanText(dto.description);
       if (dto.billable !== undefined) e.billable = dto.billable;
@@ -141,9 +154,15 @@ export class TimeEntriesService {
     });
   }
 
+  private async throwBilled(m: EntityManager, userId: string, invoiceId: string, action: string): Promise<never> {
+    const inv = await m.findOne(Invoice, { select: { id: true, number: true }, where: { id: invoiceId, userId } });
+    throw new ConflictException(`This time entry is billed on invoice ${inv?.number ?? invoiceId}. Remove it from the draft invoice (or delete the draft) to ${action}.`);
+  }
+
   async remove(user: User, id: string): Promise<OkResponse> {
     await this.db.write(async (m) => {
       const e = await findOwned(m, TimeEntry, user.id, id, 'Time entry');
+      if (e.invoiceId) await this.throwBilled(m, user.id, e.invoiceId, 'delete it');
       await m.delete(TimeEntry, { id: e.id, userId: user.id });
     });
     return { ok: true };

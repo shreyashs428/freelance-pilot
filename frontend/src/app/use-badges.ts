@@ -8,5 +8,6 @@ export function useNavBadges() {
   return {
     '/tasks': data ? data.tasks.overdue + data.tasks.dueToday : 0,
     '/follow-ups': data ? data.followUps.overdue + data.followUps.dueToday : 0,
+    '/invoices': data?.invoices?.overdueCount ?? 0,
   } as Record<string, number>
 }

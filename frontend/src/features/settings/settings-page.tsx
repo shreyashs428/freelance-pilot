@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Bot, CheckCircle2, Monitor, Moon, Palette, Sun, User as UserIcon, XCircle } from 'lucide-react'
+import { Bot, CheckCircle2, Monitor, Moon, Palette, ReceiptText, Sun, User as UserIcon, XCircle } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Stagger, StaggerItem } from '@/components/motion'
 import { Page, PageHeader } from '@/components/page'
-import { Avatar, Badge, Button, Card, CardHeader, Field, Input, Select, Skeleton } from '@/components/ui'
+import { Avatar, Badge, Button, Card, CardHeader, Field, Input, Select, Skeleton, Textarea } from '@/components/ui'
 import { useAiStatus } from '@/features/ai/hooks'
 import { api } from '@/lib/api'
 import { CURRENCIES } from '@/lib/constants'
@@ -12,7 +13,7 @@ import { qk } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemePreference } from '@/stores/theme'
-import type { User } from '@/types'
+import type { BillingProfile, User } from '@/types'
 import { toast } from 'sonner'
 
 const FALLBACK_TIMEZONES = ['UTC', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Asia/Karachi', 'Asia/Kolkata', 'Asia/Tokyo', 'Australia/Sydney']
@@ -83,7 +84,7 @@ function ProfileCard() {
 
   return (
     <Card>
-      <CardHeader title="Profile & billing" icon={<UserIcon />} description="Used for earnings, budgets and how dates are shown." />
+      <CardHeader title="Profile & rates" icon={<UserIcon />} description="Used for earnings, budgets and how dates are shown." />
       <form onSubmit={onSubmit} className="space-y-4 px-4 pb-4 sm:px-5 sm:pb-5" noValidate>
         <div className="flex items-center gap-3 rounded-xl bg-surface-2/60 p-3">
           <Avatar name={form.name || user.email} size="lg" />
@@ -115,6 +116,102 @@ function ProfileCard() {
           </Button>
           <Button type="submit" loading={save.isPending} disabled={!dirty}>
             Save changes
+          </Button>
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+type BillingForm = { businessName: string; businessAddress: string; taxId: string; paymentInstructions: string; defaultTaxRate: string; paymentTermsDays: string }
+const toBillingForm = (u: User | null): BillingForm => ({
+  businessName: u?.businessName ?? '',
+  businessAddress: u?.businessAddress ?? '',
+  taxId: u?.taxId ?? '',
+  paymentInstructions: u?.paymentInstructions ?? '',
+  defaultTaxRate: String(u?.defaultTaxRate ?? 0),
+  paymentTermsDays: String(u?.paymentTermsDays ?? 14),
+})
+
+const TERMS = [0, 7, 14, 15, 30, 45, 60, 90]
+
+/** What appears in the "from" block of every invoice, plus defaults for new invoices. */
+function BillingCard() {
+  const user = useAuthStore((s) => s.user)
+  const setUser = useAuthStore((s) => s.setUser)
+  const qc = useQueryClient()
+  const [form, setForm] = useState(() => toBillingForm(user))
+  const [errors, setErrors] = useState<Partial<Record<keyof BillingForm, string>>>({})
+  // Re-sync when the user record changes on the server (adjusting state during render).
+  const [syncedUser, setSyncedUser] = useState(user)
+  if (syncedUser !== user) {
+    setSyncedUser(user)
+    setForm(toBillingForm(user))
+  }
+  const save = useMutation({
+    mutationFn: (body: Partial<BillingProfile>) => api.auth.updateMe(body),
+    onSuccess: (u) => {
+      setUser(u)
+      qc.setQueryData(qk.me, u)
+      qc.invalidateQueries({ queryKey: ['invoice'] })
+      toast.success('Billing details saved', { description: 'They appear on every invoice.' })
+    },
+    onError: (e) => toastError(e, 'Could not save billing details'),
+  })
+  if (!user) return null
+  const set = (k: keyof BillingForm) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
+  const dirty = JSON.stringify(toBillingForm(user)) !== JSON.stringify(form)
+  const terms = Number(form.paymentTermsDays)
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    const errs: typeof errors = {}
+    const tax = Number(form.defaultTaxRate)
+    if (form.defaultTaxRate.trim() === '' || !Number.isFinite(tax) || tax < 0 || tax > 100) errs.defaultTaxRate = 'Enter 0–100'
+    setErrors(errs)
+    if (Object.keys(errs).length) return
+    save.mutate({
+      businessName: form.businessName.trim() || null,
+      businessAddress: form.businessAddress.trim() || null,
+      taxId: form.taxId.trim() || null,
+      paymentInstructions: form.paymentInstructions.trim() || null,
+      defaultTaxRate: tax,
+      paymentTermsDays: terms,
+    })
+  }
+  return (
+    <Card>
+      <CardHeader title="Invoicing" icon={<ReceiptText />} description="Your business details on invoices, and defaults for new ones." />
+      <form onSubmit={onSubmit} className="space-y-4 px-4 pb-4 sm:px-5 sm:pb-5" noValidate>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Business name" hint="Defaults to your name">
+            <Input value={form.businessName} onChange={(e) => set('businessName')(e.target.value)} placeholder={user.name} maxLength={200} autoComplete="organization" />
+          </Field>
+          <Field label="Tax / VAT ID">
+            <Input value={form.taxId} onChange={(e) => set('taxId')(e.target.value)} placeholder="Optional" maxLength={100} />
+          </Field>
+          <Field label="Business address" className="sm:col-span-2">
+            <Textarea value={form.businessAddress} onChange={(e) => set('businessAddress')(e.target.value)} rows={3} placeholder={'Street\nCity, postcode\nCountry'} maxLength={1000} />
+          </Field>
+          <Field label="How clients pay you" className="sm:col-span-2" hint="Bank details, payment link or terms. Printed on every invoice.">
+            <Textarea value={form.paymentInstructions} onChange={(e) => set('paymentInstructions')(e.target.value)} rows={3} placeholder="Bank transfer to … · Please quote the invoice number" maxLength={2000} />
+          </Field>
+          <Field label="Default tax rate" error={errors.defaultTaxRate} hint={!errors.defaultTaxRate ? 'Percent, applied after discounts' : undefined}>
+            <Input type="number" inputMode="decimal" min={0} max={100} step="0.1" value={form.defaultTaxRate} onChange={(e) => set('defaultTaxRate')(e.target.value)} />
+          </Field>
+          <Field label="Payment terms">
+            <Select
+              value={form.paymentTermsDays}
+              onChange={(e) => set('paymentTermsDays')(e.target.value)}
+              options={(TERMS.includes(terms) ? TERMS : [...TERMS, terms].sort((a, b) => a - b)).map((d) => ({ value: String(d), label: d === 0 ? 'Due on receipt' : `Net ${d} (${d} days)` }))}
+            />
+          </Field>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setForm(toBillingForm(user))}>
+            Reset
+          </Button>
+          <Button type="submit" loading={save.isPending} disabled={!dirty}>
+            Save billing details
           </Button>
         </div>
       </form>
@@ -217,13 +314,24 @@ export default function SettingsPage() {
   return (
     <Page title="Settings">
       <PageHeader title="Settings" description="Your profile, preferences and integrations." />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <ProfileCard />
+      <Stagger className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
-          <AppearanceCard />
-          <AiStatusCard />
+          <StaggerItem>
+            <ProfileCard />
+          </StaggerItem>
+          <StaggerItem>
+            <BillingCard />
+          </StaggerItem>
         </div>
-      </div>
+        <div className="space-y-4">
+          <StaggerItem>
+            <AppearanceCard />
+          </StaggerItem>
+          <StaggerItem>
+            <AiStatusCard />
+          </StaggerItem>
+        </div>
+      </Stagger>
     </Page>
   )
 }

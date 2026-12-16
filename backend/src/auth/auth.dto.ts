@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsNumber, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsInt, IsNumber, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { IsOptionalNotNull, IsTimezone, Trim } from '../common/validation/validators';
 
 const lowerTrim = Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value));
@@ -27,4 +27,10 @@ export class UpdateMeDto {
   @Matches(/^[A-Z]{3}$/, { message: 'currency must be a 3-letter ISO 4217 code' })
   currency?: string;
   @ApiPropertyOptional({ example: 'Europe/Berlin' }) @IsOptionalNotNull() @IsTimezone() timezone?: string;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(200) businessName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(1000) businessAddress?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(100) taxId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(2000) paymentInstructions?: string | null;
+  @ApiPropertyOptional({ description: 'Percent, 0-100' }) @IsOptionalNotNull() @IsNumber({ allowNaN: false, allowInfinity: false }) @Min(0) @Max(100) defaultTaxRate?: number;
+  @ApiPropertyOptional({ description: 'Days until due, 0-365' }) @IsOptionalNotNull() @IsInt() @Min(0) @Max(365) paymentTermsDays?: number;
 }

@@ -9,10 +9,12 @@ from app.tools.definitions import ACTIVITY_TYPE, FOLLOW_UP_CHANNEL, PROJECT_STAT
 from app.tools.validation import validate
 
 CONTRACT_READ = {"get_dashboard", "list_tasks", "get_task", "list_prospects", "get_prospect", "list_follow_ups", "list_projects", "list_time_entries", "search",
-                 "search_knowledge"}  # search_knowledge: "Knowledge base + RAG (added)" section of the contract
+                 "search_knowledge",  # "Knowledge base + RAG (added)" section of the contract
+                 "get_receivables", "list_invoices", "get_invoice", "get_unbilled_time"}  # "Invoices (added)" section
 CONTRACT_WRITE = {"create_task", "update_task", "complete_task", "create_subtasks", "create_prospect", "update_prospect", "move_prospect_stage",
-                  "log_activity", "schedule_follow_up", "complete_follow_up", "create_project", "update_project", "start_timer", "stop_timer", "log_time"}
-CONTRACT_CONFIRM = {"delete_task", "delete_prospect", "delete_project", "bulk_update_tasks"}
+                  "log_activity", "schedule_follow_up", "complete_follow_up", "create_project", "update_project", "start_timer", "stop_timer", "log_time",
+                  "create_invoice", "update_invoice_status"}
+CONTRACT_CONFIRM = {"delete_task", "delete_prospect", "delete_project", "bulk_update_tasks", "delete_invoice"}
 CONTRACT_LLM = {"draft_email", "plan_day"}
 
 
@@ -59,6 +61,8 @@ def test_enums_match_contract() -> None:
     assert set(_enum_of(REGISTRY["log_activity"].parameters["properties"]["type"])) == set(ACTIVITY_TYPE) - {"stage_change"}
     assert _enum_of(REGISTRY["schedule_follow_up"].parameters["properties"]["channel"]) == FOLLOW_UP_CHANNEL
     assert _enum_of(REGISTRY["create_project"].parameters["properties"]["status"]) == PROJECT_STATUS
+    assert _enum_of(REGISTRY["list_invoices"].parameters["properties"]["status"]) == ["draft", "sent", "overdue", "paid", "outstanding"]
+    assert _enum_of(REGISTRY["update_invoice_status"].parameters["properties"]["status"]) == ["draft", "sent", "paid"]
 
 
 def test_validator_accepts_good_and_rejects_bad_input() -> None:

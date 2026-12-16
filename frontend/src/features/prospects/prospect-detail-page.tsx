@@ -1,4 +1,4 @@
-import { ArrowLeft, Building2, CalendarPlus, FileText, FolderKanban, Globe, Mail, MoreHorizontal, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, Building2, CalendarPlus, FileText, FolderKanban, Globe, Mail, MoreHorizontal, Pencil, Phone, Plus, ReceiptText, Sparkles, Trash2 } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -8,6 +8,7 @@ import { Avatar, Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, Dropd
 import { useAiEnabled } from '@/features/ai/hooks'
 import { useChatStore } from '@/features/copilot/chat-store'
 import { FollowUpRow } from '@/features/follow-ups/follow-up-row'
+import { ClientInvoicesCard } from '@/features/invoices/client-invoices-card'
 import { useKnowledge } from '@/features/knowledge/hooks'
 import { DueLabel } from '@/features/tasks/task-badges'
 import { useToggleTaskDone } from '@/features/tasks/hooks'
@@ -261,6 +262,7 @@ export default function ProspectDetailPage() {
                         { label: 'New task for prospect', icon: <Plus />, onSelect: () => openCreate('task', { prospectId: p.id }) },
                         { label: 'New project', icon: <FolderKanban />, onSelect: () => openCreate('project', { prospectId: p.id }) },
                         { label: 'Add document', icon: <FileText />, onSelect: () => openCreate('doc', { prospectId: p.id }) },
+                        { label: 'Create invoice', icon: <ReceiptText />, onSelect: () => openCreate('invoice', { prospectId: p.id }) },
                         { type: 'separator' },
                         { label: 'Delete prospect', icon: <Trash2 />, danger: true, onSelect: () => setConfirmDelete(true) },
                       ]}
@@ -379,6 +381,10 @@ export default function ProspectDetailPage() {
                   )}
                 </CardBody>
               </Card>
+            </StaggerItem>
+
+            <StaggerItem className="empty:hidden">
+              <ClientInvoicesCard prospectId={p.id} currency={currency} />
             </StaggerItem>
 
             {p.projects.length > 0 && (

@@ -24,4 +24,25 @@ export class User extends BaseRow {
 
   @Column({ type: 'varchar', length: 30, nullable: true })
   updatedAt: string | null;
+
+  // ---- Billing profile (printed on invoices, used as invoice defaults)
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  businessName: string | null;
+
+  @Column({ type: 'varchar', length: 1000, nullable: true })
+  businessAddress: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  taxId: string | null;
+
+  @Column({ type: 'varchar', length: 2000, nullable: true })
+  paymentInstructions: string | null;
+
+  /** Percent applied to new invoices (0–100). */
+  @Column({ type: 'real', default: 0 })
+  defaultTaxRate: number;
+
+  /** Days between issue and due date on new invoices. */
+  @Column({ type: 'integer', default: 14 })
+  paymentTermsDays: number;
 }

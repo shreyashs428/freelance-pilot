@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { ID, ProspectStage, TaskStatus } from '@/types'
 
-export type CreateKind = 'task' | 'prospect' | 'project' | 'doc'
+export type CreateKind = 'task' | 'prospect' | 'project' | 'doc' | 'invoice'
 
 export interface CreateDefaults {
   status?: TaskStatus

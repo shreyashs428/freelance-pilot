@@ -8,6 +8,7 @@ import {
   FolderPlus,
   ListPlus,
   Moon,
+  ReceiptText,
   Play,
   Search,
   Sparkles,
@@ -173,6 +174,9 @@ export function CommandPalette() {
             </Item>
             <Item value="new document knowledge doc" icon={<FileText />} onSelect={() => run(() => ui().openCreate('doc'))}>
               New document
+            </Item>
+            <Item value="new invoice bill client billing" icon={<ReceiptText />} onSelect={() => run(() => ui().openCreate('invoice'))}>
+              New invoice
             </Item>
           </Command.Group>
 

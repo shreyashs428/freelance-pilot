@@ -34,6 +34,13 @@ export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number]
 export const CORPUS_SOURCE_TYPES = ['doc', 'prospect', 'activity', 'task', 'project'] as const
 export type CorpusSourceType = (typeof CORPUS_SOURCE_TYPES)[number]
 
+export const INVOICE_STATUSES = ['draft', 'sent', 'paid'] as const
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number]
+/** `overdue` is derived by the server: a sent invoice past its due date. */
+export type InvoiceViewStatus = InvoiceStatus | 'overdue'
+export const INVOICE_FILTERS = ['draft', 'sent', 'overdue', 'paid', 'outstanding'] as const
+export type InvoiceFilter = (typeof INVOICE_FILTERS)[number]
+
 export const EMAIL_PURPOSES = ['follow_up', 'proposal', 'intro', 'thank_you', 'custom'] as const
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number]
 
@@ -45,6 +52,14 @@ export interface User {
   hourlyRate: number
   currency: string
   timezone: string
+  businessName: string | null
+  businessAddress: string | null
+  taxId: string | null
+  paymentInstructions: string | null
+  /** Percent 0-100, the default for new invoices. */
+  defaultTaxRate: number
+  /** Days from issue to due date for new invoices. */
+  paymentTermsDays: number
   createdAt: Timestamp
 }
 
@@ -160,7 +175,112 @@ export interface TimeEntry {
   endedAt: Timestamp | null
   minutes: number
   billable: boolean
+  /** Set once the entry is billed on an invoice; billed entries are locked. */
+  invoiceId: ID | null
+  invoiceNumber: string | null
   createdAt: Timestamp
+}
+
+export interface InvoiceItem {
+  id: ID
+  description: string
+  /** Hours for time lines, units for manual lines. */
+  quantity: number
+  unitPrice: number
+  amount: number
+  source: 'time' | 'manual'
+  minutes: number | null
+}
+
+export interface Invoice {
+  id: ID
+  number: string
+  status: InvoiceViewStatus
+  prospectId: ID | null
+  projectId: ID | null
+  projectName: string | null
+  clientName: string
+  clientCompany: string | null
+  clientEmail: string | null
+  clientAddress: string | null
+  issueDate: ISODate
+  dueDate: ISODate
+  currency: string
+  taxRate: number
+  discount: number
+  subtotal: number
+  taxAmount: number
+  total: number
+  amountDue: number
+  daysOverdue: number
+  notes: string | null
+  sentAt: Timestamp | null
+  paidAt: Timestamp | null
+  itemCount: number
+  billedMinutes: number
+  createdAt: Timestamp
+  updatedAt: Timestamp
+}
+
+export interface InvoiceSender {
+  name: string
+  email: string
+  businessName: string | null
+  businessAddress: string | null
+  taxId: string | null
+  paymentInstructions: string | null
+}
+
+export interface InvoiceDetail extends Invoice {
+  items: InvoiceItem[]
+  from: InvoiceSender
+  timeEntries: TimeEntry[]
+}
+
+export interface UnbilledGroup {
+  projectId: ID | null
+  projectName: string | null
+  prospectId: ID | null
+  prospectName: string | null
+  minutes: number
+  amount: number
+  entryCount: number
+  rate: number
+  oldestStartedAt: Timestamp
+}
+
+export interface UnbilledView {
+  minutes: number
+  amount: number
+  entryCount: number
+  groups: UnbilledGroup[]
+  entries?: (TimeEntry & { rate: number; amount: number })[]
+}
+
+export interface ClientBalance {
+  key: string
+  clientName: string
+  clientCompany: string | null
+  prospectId: ID | null
+  outstanding: number
+  overdue: number
+  invoiceCount: number
+  oldestDueDate: ISODate
+  maxDaysOverdue: number
+}
+
+export interface InvoiceSummary {
+  currency: string
+  outstanding: number
+  outstandingCount: number
+  overdue: number
+  overdueCount: number
+  draftTotal: number
+  draftCount: number
+  paidThisMonth: number
+  paidByMonth: { month: string; value: number }[]
+  unbilled: { minutes: number; amount: number; entryCount: number }
+  byClient: ClientBalance[]
 }
 
 export interface Conversation {
@@ -235,7 +355,17 @@ export interface DashboardData {
     earningsThisWeek: number
     byDay: { date: ISODate; minutes: number }[]
   }
-  revenue: { wonThisMonth: number; wonByMonth: { month: string; value: number }[] }
+  revenue: { wonThisMonth: number; wonByMonth: { month: string; value: number }[]; paidByMonth: { month: string; value: number }[] }
+  invoices: {
+    outstanding: number
+    outstandingCount: number
+    overdue: number
+    overdueCount: number
+    paidThisMonth: number
+    draftCount: number
+    unbilledAmount: number
+    unbilledMinutes: number
+  }
   todayTasks: Task[]
   recentActivity: (Activity & { prospectName: string })[]
 }
@@ -405,6 +535,59 @@ export interface StartTimerInput {
   projectId?: ID | null
   billable?: boolean
 }
+
+export interface InvoiceLineInput {
+  /** Existing line id (PATCH only): keeps a time line linked to its entries. */
+  id?: ID
+  description: string
+  quantity: number
+  unitPrice: number
+}
+
+interface InvoiceFieldsInput {
+  clientName?: string | null
+  clientCompany?: string | null
+  clientEmail?: string | null
+  clientAddress?: string | null
+  issueDate?: ISODate
+  dueDate?: ISODate
+  taxRate?: number
+  discount?: number
+  notes?: string | null
+}
+
+export interface InvoiceInput extends InvoiceFieldsInput {
+  prospectId?: ID | null
+  projectId?: ID | null
+  items?: InvoiceLineInput[]
+  timeEntryIds?: ID[]
+  includeUnbilledTime?: boolean
+  from?: ISODate
+  to?: ISODate
+}
+
+export interface InvoicePatch extends InvoiceFieldsInput {
+  status?: InvoiceStatus
+  paidAt?: Timestamp
+  items?: InvoiceLineInput[]
+}
+
+export interface InvoiceFilters {
+  status?: InvoiceFilter
+  prospectId?: ID
+  projectId?: ID
+  q?: string
+}
+
+export interface UnbilledFilters {
+  projectId?: ID
+  prospectId?: ID
+  from?: ISODate
+  to?: ISODate
+  entries?: boolean
+}
+
+export type BillingProfile = Pick<User, 'businessName' | 'businessAddress' | 'taxId' | 'paymentInstructions' | 'defaultTaxRate' | 'paymentTermsDays'>
 
 export interface KnowledgeInput {
   title: string

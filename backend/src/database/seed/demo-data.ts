@@ -4,6 +4,8 @@ import { addDays, addMonths, localClock, minutesBetween, startOfLocalDay } from 
 import { wordCount } from '../../common/utils/text';
 import type { Activity } from '../../prospects/activity.entity';
 import type { FollowUp } from '../../follow-ups/follow-up.entity';
+import type { Invoice, InvoiceItem } from '../../invoices/invoice.entity';
+import { computeTotals, groupTimeIntoLines, lineAmount, nextInvoiceNumber } from '../../invoices/invoice-math';
 import type { KnowledgeDoc } from '../../knowledge/knowledge-doc.entity';
 import type { Project } from '../../projects/project.entity';
 import type { Prospect } from '../../prospects/prospect.entity';
@@ -20,7 +22,19 @@ export interface DemoData {
   subtasks: Partial<Task>[];
   timeEntries: Partial<TimeEntry>[];
   docs: Partial<KnowledgeDoc>[];
+  invoices: Partial<Invoice>[];
+  invoiceItems: Partial<InvoiceItem>[];
 }
+
+/** Billing profile of the demo user (printed on invoices). */
+export const DEMO_BILLING = {
+  businessName: 'Rivera Digital Studio',
+  businessAddress: '221 Market Street, Suite 400\nSan Francisco, CA 94105\nUnited States',
+  taxId: null,
+  paymentInstructions: 'Bank transfer to Rivera Digital Studio (account details on request), or pay by card using the link in the invoice email. Please quote the invoice number.',
+  defaultTaxRate: 0,
+  paymentTermsDays: 14,
+};
 
 export const DEMO_EMAIL = 'demo@freelancepilot.app';
 export const DEMO_NAME = 'Alex Rivera';
@@ -219,6 +233,28 @@ const TIME: TimeSpec[] = [
   ['nw-v3', null, 0, 11, 35, false, 'Retainer IP clause wording'],
 ];
 
+interface InvoiceSpec {
+  prospect: string;
+  project?: string;
+  status: 'draft' | 'sent' | 'paid';
+  issuedDaysAgo: number;
+  termsDays: number;
+  paidDaysAgo?: number;
+  items: [description: string, quantity: number, unitPrice: number][];
+  /** Bill the project's billable time entries that are at least this many days old. */
+  billTimeOlderThanDays?: number;
+  notes?: string;
+}
+
+const INVOICES: InvoiceSpec[] = [
+  { prospect: 'sakura', project: 'sakura', status: 'paid', issuedDaysAgo: 72, termsDays: 14, paidDaysAgo: 61, items: [['Booking widget: final delivery milestone (50%)', 1, 4250]], notes: 'Thank you for a great project!' },
+  { prospect: 'summit', status: 'paid', issuedDaysAgo: 50, termsDays: 14, paidDaysAgo: 39, items: [['Shopify theme rebuild (fixed price)', 1, 7600]] },
+  { prospect: 'tidewater', project: 'tidewater', status: 'paid', issuedDaysAgo: 32, termsDays: 14, paidDaysAgo: 0, items: [['Fleet portal milestone 1: discovery and architecture', 1, 4000], ['Design system setup', 12, 100]] },
+  { prospect: 'greenleaf', project: 'greenleaf', status: 'sent', issuedDaysAgo: 20, termsDays: 14, items: [['Online ordering: project deposit (30%)', 1, 3600]], notes: 'Deposit as agreed in the SOW. Work started on receipt of the signed SOW.' },
+  { prospect: 'tidewater', project: 'tidewater', status: 'sent', issuedDaysAgo: 7, termsDays: 14, items: [], billTimeOlderThanDays: 8 },
+  { prospect: 'tidewater', project: 'tidewater', status: 'draft', issuedDaysAgo: 0, termsDays: 14, items: [['Hosting and uptime monitoring (monthly)', 1, 240]] },
+];
+
 interface DocSpec {
   title: string;
   kind: KnowledgeKind;
@@ -408,6 +444,8 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
         endedAt,
         minutes: minutesBetween(startedAt, endedAt),
         billable,
+        invoiceId: null,
+        invoiceItemId: null,
         createdAt: endedAt,
       },
     ];
@@ -430,5 +468,68 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
     };
   });
 
-  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs };
+  // ---- invoices (numbers are sequential per issue year, like the real service)
+  const taskTitles = new Map(TASKS.map((t) => [id('task', t.key), t.title]));
+  const projectById = new Map(projects.map((p) => [p.id!, p]));
+  const prospectSpec = new Map(PROSPECTS.map((p) => [p.key, p]));
+  const numbers: string[] = [];
+  const invoices: Partial<Invoice>[] = [];
+  const invoiceItems: Partial<InvoiceItem>[] = [];
+  for (const spec of [...INVOICES].sort((a, b) => b.issuedDaysAgo - a.issuedDaysAgo)) {
+    const client = prospectSpec.get(spec.prospect)!;
+    const invoiceId = randomUUID();
+    const projectId = spec.project ? id('project', spec.project) : null;
+    const issueDate = addDays(clock.today, -spec.issuedDaysAgo);
+    const number = nextInvoiceNumber(numbers, issueDate.slice(0, 4));
+    numbers.push(number);
+    const createdAt = past(spec.issuedDaysAgo, 10);
+    const lines: Partial<InvoiceItem>[] = [];
+    if (spec.billTimeOlderThanDays !== undefined && projectId) {
+      const cutoff = new Date(localAt(-spec.billTimeOlderThanDays + 1, 0)).toISOString();
+      const rate = Number(projectById.get(projectId)?.hourlyRate ?? 95);
+      const billable = timeEntries.filter((e) => e.projectId === projectId && e.billable && e.startedAt! < cutoff);
+      const grouped = groupTimeIntoLines(
+        billable.map((e) => ({ id: e.id!, taskId: e.taskId ?? null, taskTitle: e.taskId ? (taskTitles.get(e.taskId) ?? null) : null, projectId, projectName: projectById.get(projectId)?.name ?? null, description: e.description ?? null, minutes: e.minutes ?? 0, rate, startedAt: e.startedAt! })),
+      );
+      for (const line of grouped) {
+        const itemId = randomUUID();
+        lines.push({ id: itemId, description: line.description, quantity: line.quantity, unitPrice: line.unitPrice, amount: line.amount, source: 'time', minutes: line.minutes });
+        for (const e of billable) if (line.entryIds.includes(e.id!)) Object.assign(e, { invoiceId, invoiceItemId: itemId });
+      }
+    }
+    for (const [description, quantity, unitPrice] of spec.items) {
+      lines.push({ id: randomUUID(), description, quantity, unitPrice, amount: lineAmount(quantity, unitPrice), source: 'manual', minutes: null });
+    }
+    lines.forEach((l, position) => invoiceItems.push({ ...l, userId, invoiceId, position, createdAt }));
+    const totals = computeTotals(lines as { amount: number }[], 0, 0);
+    const sentAt = spec.status === 'draft' ? null : past(spec.issuedDaysAgo, 11);
+    invoices.push({
+      id: invoiceId,
+      userId,
+      number,
+      status: spec.status,
+      prospectId: id('prospect', spec.prospect),
+      projectId,
+      clientName: client.name,
+      clientCompany: client.company,
+      clientEmail: client.email,
+      clientAddress: null,
+      issueDate,
+      dueDate: addDays(issueDate, spec.termsDays),
+      currency: 'USD',
+      taxRate: 0,
+      discount: 0,
+      subtotal: totals.subtotal,
+      taxAmount: totals.taxAmount,
+      total: totals.total,
+      notes: spec.notes ?? null,
+      sentAt,
+      // paidDaysAgo 0 = paid a couple of hours ago, so the demo always shows money collected this month.
+      paidAt: spec.status === 'paid' ? (spec.paidDaysAgo ? past(spec.paidDaysAgo, 14) : daysAgoIso(2 / 24)) : null,
+      createdAt,
+      updatedAt: createdAt,
+    });
+  }
+
+  return { prospects, activities, followUps, projects, tasks, subtasks, timeEntries, docs, invoices, invoiceItems };
 }

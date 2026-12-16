@@ -14,6 +14,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { FollowUpsModule } from './follow-ups/follow-ups.module';
 import { HealthModule } from './health/health.module';
+import { InvoicesModule } from './invoices/invoices.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ProspectsModule } from './prospects/prospects.module';
@@ -46,6 +47,7 @@ import { UsersModule } from './users/users.module';
     FollowUpsModule,
     ProspectsModule,
     TimeEntriesModule,
+    InvoicesModule,
     DashboardModule,
     SearchModule,
     KnowledgeModule,
