@@ -973,6 +973,8 @@ export interface ChatContext {
 export interface ChatRequest {
   conversationId?: ID
   message?: string
+  /** Retry/regenerate: the server id of the answer being replaced (the stored user message is reused). */
+  retryOf?: ID
   action?: { id: string; approved: boolean }
   context?: ChatContext
 }

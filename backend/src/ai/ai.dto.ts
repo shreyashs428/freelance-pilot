@@ -39,6 +39,12 @@ export class ChatDto {
   @Length(1, 8000, { message: 'message must be 1 to 8000 characters long (not counting surrounding spaces)' })
   message?: string;
   @ApiPropertyOptional({ type: ChatActionDto }) @IsOptionalNotNull() @ValidateNested() @Type(() => ChatActionDto) action?: ChatActionDto;
+  /**
+   * Round 10: regenerate/retry. The id of the assistant answer (from the `conversation` frame) this message replaces:
+   * when the conversation still ends with that same user message (and at most that answer), the stored message is
+   * reused and the answer replaced, instead of storing the user message a second time.
+   */
+  @ApiPropertyOptional() @IsOptional() @IsUUID() retryOf?: string;
   @ApiPropertyOptional({ type: ChatContextDto }) @IsOptional() @ValidateNested() @Type(() => ChatContextDto) context?: ChatContextDto;
 }
 

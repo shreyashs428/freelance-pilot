@@ -116,7 +116,8 @@ class LocalHashEmbedder:
 
     def __init__(self, dim: int = 1024) -> None:
         self.dim = dim
-        self.id = f"local-hash-{dim}-v1"
+        # v2: Unicode tokenisation (round 10) changed the features, so indexes built by v1 are re-embedded.
+        self.id = f"local-hash-{dim}-v2"
 
     def _embed(self, text: str, idf: IdfTable | None) -> array:
         vec = [0.0] * self.dim
@@ -290,6 +291,11 @@ class QueryEmbeddingCache:
         self._data.move_to_end(key)
         self.hits += 1
         return vec
+
+    def forget(self, scope: str) -> None:
+        """Drops a user's query vectors (keys are (embedder, idf rev, scope, kind, text)), e.g. on purge."""
+        for key in [k for k in self._data if len(k) > 2 and k[2] == scope]:
+            del self._data[key]
 
     def put(self, key: tuple[str, ...], vec: array) -> None:
         self._data[key] = vec

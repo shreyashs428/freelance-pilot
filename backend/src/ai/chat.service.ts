@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
-import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Response } from 'express';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { DbService } from '../common/database/db.service';
 import { findOwned } from '../common/database/owned';
 import type { OkResponse } from '../common/types';
@@ -37,6 +37,9 @@ export interface ChatMessageView {
 
 /** Number of prior messages replayed to the agent (plain text only). */
 export const HISTORY_LIMIT = 30;
+
+/** How long a new turn waits for the conversation's running turn to finish (a Stop just before a resend) before `409`. */
+export const BUSY_WAIT_MS = 3_000;
 
 /** Events kept with an assistant message (text is accumulated into `content`; `done` is implicit). */
 const PERSISTED_EVENTS = new Set(['start', 'status', 'tool_call', 'tool_result', 'sources', 'confirm', 'plan', 'error']);
@@ -125,6 +128,12 @@ function waitForDrain(res: Response): Promise<void> {
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger('ChatService');
+  /**
+   * Conversations with a turn in flight, and a promise settled when it ends (one API process next to its SQLite
+   * file). Two turns at once in one conversation (two tabs) interleaved their messages and could leave a
+   * confirmation pending that the other turn had already superseded.
+   */
+  private readonly running = new Map<string, Promise<void>>();
 
   constructor(
     private readonly db: DbService,
@@ -222,6 +231,51 @@ export class ChatService {
   async stream(user: User, token: string, dto: ChatDto, res: Response): Promise<void> {
     if (!!dto.message === !!dto.action) throw new BadRequestException('Provide either message or action (exactly one)');
     if (dto.action && !dto.conversationId) throw new BadRequestException('conversationId is required to answer a confirmation');
+    let release!: () => void;
+    const finished = new Promise<void>((resolve) => (release = resolve));
+    const held: string[] = [];
+    const hold = (id: string) => {
+      this.running.set(id, finished);
+      held.push(id);
+    };
+    try {
+      if (dto.conversationId) await this.claim(dto.conversationId, hold);
+      await this.streamTurn(user, token, dto, res, hold);
+    } finally {
+      for (const id of held) if (this.running.get(id) === finished) this.running.delete(id);
+      release();
+    }
+  }
+
+  /** Waits (briefly) until no turn runs in the conversation, then marks it busy in the same tick. */
+  private async claim(id: string, hold: (id: string) => void): Promise<void> {
+    const deadline = Date.now() + BUSY_WAIT_MS;
+    for (;;) {
+      const busy = this.running.get(id);
+      if (!busy) return hold(id);
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.CONFLICT,
+            message: 'A reply is still being written in this conversation (perhaps in another tab). Wait for it to finish, then send again.',
+            error: 'CONVERSATION_BUSY',
+          },
+          HttpStatus.CONFLICT,
+        );
+      }
+      await Promise.race([busy, new Promise((resolve) => setTimeout(resolve, left).unref?.())]);
+    }
+  }
+
+  /** The stored user message a retry may reuse: the conversation must end with it, or with it and the answer being replaced. */
+  static retryTarget(prior: ChatMessage[], retryOf: string, content: string): number | null {
+    let i = prior.length - 1;
+    if (prior[i]?.role === 'assistant' && prior[i].id === retryOf) i -= 1;
+    return i >= 0 && prior[i].role === 'user' && prior[i].content === content ? i : null;
+  }
+
+  private async streamTurn(user: User, token: string, dto: ChatDto, res: Response, hold: (id: string) => void): Promise<void> {
     await this.ai.requireEnabled();
 
     const prep = await this.db.write(async (m) => {
@@ -231,6 +285,7 @@ export class ChatService {
       } else {
         conv = m.create(Conversation, { userId: user.id, title: titleFrom(dto.message ?? ''), pendingAction: null });
         await m.save(conv);
+        hold(conv.id);
       }
       let pending: PendingAction | null = null;
       let content = dto.message?.trim() ?? '';
@@ -245,9 +300,18 @@ export class ChatService {
         take: HISTORY_LIMIT,
       });
       prior.reverse();
-      const seq = (prior.at(-1)?.seq ?? 0) + 1;
+      let seq = (prior.at(-1)?.seq ?? 0) + 1;
       const now = new Date().toISOString();
-      await m.save(m.create(ChatMessage, { userId: user.id, conversationId: conv.id, role: 'user', content, events: [], seq, createdAt: now }));
+      const reuse = dto.retryOf && dto.conversationId && dto.message ? ChatService.retryTarget(prior, dto.retryOf, content) : null;
+      if (reuse !== null) {
+        // Regenerate/retry: the user message is already stored; the answer it replaces (stopped or failed) goes.
+        const replaced = prior.slice(reuse + 1);
+        if (replaced.length) await m.delete(ChatMessage, { userId: user.id, conversationId: conv.id, id: In(replaced.map((r) => r.id)) });
+        seq = prior[reuse].seq;
+        prior.splice(reuse);
+      } else {
+        await m.save(m.create(ChatMessage, { userId: user.id, conversationId: conv.id, role: 'user', content, events: [], seq, createdAt: now }));
+      }
       // A new message supersedes an unanswered confirmation; a decision consumes it.
       conv.pendingAction = null;
       conv.updatedAt = now;

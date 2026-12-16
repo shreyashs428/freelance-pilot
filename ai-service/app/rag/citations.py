@@ -15,8 +15,25 @@ from typing import Any, Callable
 
 from .text import snippet
 
-_MARKER = re.compile(r"^\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]$")
+#: One ref or a range of refs ("3", "2-4", "2–4").
+_REF = r"\d{1,3}(?:\s*[-–]\s*\d{1,3})?"
+_MARKER = re.compile(rf"^\[({_REF}(?:\s*[,;]\s*{_REF})*)\]$")
+_ANY_MARKER = re.compile(rf"\[({_REF}(?:\s*[,;]\s*{_REF})*)\]")
 _MAX_HOLD = 16
+#: A range longer than this is not a citation ("[1-100]").
+_MAX_RANGE = 10
+
+
+def _refs(group: str) -> list[int] | None:
+    """The refs of a marker body ("1, 3-4" -> [1, 3, 4]); None when a range is not a plausible citation."""
+    out: list[int] = []
+    for part in re.split(r"\s*[,;]\s*", group.strip()):
+        bounds = [int(x) for x in re.split(r"\s*[-–]\s*", part)]
+        lo, hi = bounds[0], bounds[-1]
+        if hi < lo or hi - lo >= _MAX_RANGE:
+            return None
+        out.extend(r for r in range(lo, hi + 1) if r not in out)
+    return out
 
 
 class RefRegistry:
@@ -117,7 +134,7 @@ class CitationGuard:
                     if ch == "]":
                         held, self._hold = self._hold, ""
                         emit(self._resolve(held))
-                    elif not (ch.isdigit() or ch in " ,;") or len(self._hold) > _MAX_HOLD:
+                    elif not (ch.isdigit() or ch in " ,;-–") or len(self._hold) > _MAX_HOLD:
                         released, self._hold = self._hold, ""
                         if ch == "[":
                             emit(released[:-1])
@@ -151,9 +168,9 @@ class CitationGuard:
         lead = " " if held.startswith(" ") else ""
         marker = held[len(lead):]
         m = _MARKER.match(marker)
-        if not m:
+        refs = _refs(m.group(1)) if m else None
+        if refs is None:
             return held
-        refs = [int(x) for x in re.split(r"\s*[,;]\s*", m.group(1))]
         valid = self._valid()
         good = [r for r in refs if r in valid]
         bad = [r for r in refs if r not in valid]
@@ -161,14 +178,16 @@ class CitationGuard:
         self.cited.update(good)
         if not good:
             return ""
-        return lead + ("[" + ", ".join(str(r) for r in good) + "]" if bad else marker)
+        # Always the one form the web app links: "[1, 2]" ("[1; 2]" and "[1-2]" used to pass through as plain
+        # text, a range unchecked, so "[2-9]" reached the user with refs that had no source).
+        return lead + "[" + ", ".join(str(r) for r in good) + "]"
 
 
 def check_citations(text: str, valid: set[int]) -> dict[str, list[int]]:
     """Non-streaming post-check (used by tests and logging): cited vs invalid refs in a finished answer."""
     cited: set[int] = set()
     invalid: set[int] = set()
-    for m in re.finditer(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]", text):
-        for x in re.split(r"\s*[,;]\s*", m.group(1)):
-            (cited if int(x) in valid else invalid).add(int(x))
+    for m in _ANY_MARKER.finditer(text):
+        for x in _refs(m.group(1)) or []:
+            (cited if x in valid else invalid).add(x)
     return {"cited": sorted(cited), "invalid": sorted(invalid)}

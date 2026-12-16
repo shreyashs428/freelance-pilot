@@ -317,3 +317,48 @@ One entry per round. Rounds 1–5 add enhancements and features; rounds 6–15 f
 - AI service: 407 passed (was 395), new `test_agent_loop_round9.py` (cut-off notes with and without text, errors after a write and after an approved action, no change without writes, Groq/Gemini early close, fallback on an early close, trailing-newline ids/dates/times, `NaN`/`Infinity`, a newline id never reaching the backend, every registry pattern anchored at the true end). Evals unchanged (62 scenarios, recall 100%).
 - Frontend: 201 passed (37 files; was 191), new `agent-loop.test.tsx` (approved/cancelled/failed/superseded confirmations after a reload, a stream without `done`, terminal `confirm`/`error`, no replay after a write, no Retry/Regenerate after writes but Retry for read-only answers, the 8,000-character limit).
 - `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings as before) clean; smoke run of backend + AI service with the demo user: AI health 200 (AI disabled without keys), whitespace-only chat message `400` with no conversation stored, `hi` → `503 AI_DISABLED`; the agent loop driven by scripted providers against the live API refused a `"abc\n"` task id before any request, created a task, then on a mid-answer provider failure said the change was saved and to continue; a cut-off turn ended with the length-limit note (the smoke task was deleted afterwards).
+
+## Round 10: Bug fixes 5/10 – the RAG pipeline and agent-loop leftovers
+
+### Found
+- AI service `text.tokenize`/`content_terms`: the token pattern was ASCII-only, so Cyrillic, Greek, CJK and Arabic text produced no lexical or dense terms; notes in those languages could not be found, and `fold()` stripped combining marks from every script.
+- AI service `split_sentences`: abbreviations ("e.g", "No", "St" …) were matched inside words, so "items. Next", "first. Then" or "piano. The" were never split.
+- AI service chunking: text without spaces (CJK, long URLs, base64) became one chunk of any size, far over the token budget.
+- AI service chunking: an oversized Markdown table was flattened (rows split without the header) and an oversized fenced code block was cut line by line without fences, with its blank lines lost.
+- AI service chunking: the heading pattern removed closing hashes greedily, so `## C#` became section "C".
+- AI service `SyncManager` full reindex: the user's index was cleared before the corpus was fetched, so a failed fetch (backend down) left the user with an empty index.
+- AI service `SyncManager`: a change notification that arrived while a sync was running was discarded at the end of that sync, so the change was not indexed until the next one; the debounced background sync also stopped after one pass.
+- AI service retrieval: a query without content words (`???`, `what is it?`) or with a zero query vector bypassed the abstain gate (`not q` counted as covered) and returned six arbitrary chunks as sources.
+- AI service purge: the user's cached query vectors survived the purge, and the IDF revision restarted at 1 after it, so cached vectors from the old vocabulary were reused against the new index.
+- AI service citation guard: `[1; 2]` was passed through as text the web app does not link, and ranges such as `[2-9]` were not checked at all, so refs without a source reached the user.
+- Backend corpus: a subtask's text includes its parent task, prospect and project names, but its `updatedAt` ignored them, so after a rename an incremental sync never re-sent the subtask.
+- Backend `GET /knowledge/corpus?since=`: `IsISO8601` accepted week and ordinal dates (`2026-W51-3`, `2026-350`) that `new Date` cannot parse, giving `500`.
+- Leftover (Round 9): Regenerate after a stopped or finished read-only answer stored the user message a second time.
+- Leftover: approving or cancelling a confirmation counted against the AI rate limit and was refused at the limit, leaving the action pending.
+- Leftover: two turns in one conversation (two tabs) ran at the same time, interleaving message order and leaving a stale confirmation pending.
+- Leftover: when the AI service's 300-second limit (or an internal crash) stopped a run after writes, the error said "Please try again" without mentioning the saved changes.
+
+### Fixed
+- `text.py`: `_TOKEN` matches letters and digits of any script; `fold()` removes marks only after Latin letters; one-character non-ASCII terms (CJK) are kept; `approx_tokens` counts dense-script characters; full-width sentence ends (`。！？`) split; `_ABBREV_RE` matches abbreviations only as whole words. Local embedder id bumped to `local-hash-1024-v2` so existing indexes are re-embedded once.
+- `chunking.py`: new `_split_words` (word boundaries, character split for oversize words) and `_pack_lines` (tables repeat the header row, code pieces reopen and close their fence); heading pattern keeps `C#`.
+- `sync.py`: a full reindex keeps the index until the new corpus is in hand and rewrites in place; the dirty flag is cleared before a sync starts and restored on failure; new `is_dirty()`; the background sync loops while the user is dirty.
+- `rerank.py`/`retriever.py`: no query terms means no coverage; a zero query vector skips the dense leg, so such queries abstain.
+- `service.purge` drops the user's cached query vectors (`QueryEmbeddingCache.forget`).
+- `citations.py`: ranges and semicolons are parsed and checked (`_refs`, at most 10 refs per range) and kept markers are written as `[1, 2]`.
+- `main.sse_stream`: deadline and crash errors after a write end with the saved-changes note.
+- `corpus.service.ts`: a task's `updatedAt` is the latest of its own, its parent's, its prospect's and its project's; `CorpusQueryDto.since` uses `@IsTimestamp()`.
+- `ChatDto.retryOf` + `ChatService.retryTarget`: a regenerate replaces the last answer and reuses the user message when the text matches; the web app sends `retryOf` (`chat-store.retry`), and the mock API does the same.
+- `AiRateLimitGuard`: confirmation answers (`action` without `message`) are not counted; new `RateWindow.remaining()` for the header.
+- `ChatService`: one running turn per conversation; a second request waits up to 3 s, then `409 CONVERSATION_BUSY`.
+- Contract: `retryOf`, `409 CONVERSATION_BUSY`, `since` validation, rate-limit exemption, v2 embedder id and a Round 10 section.
+
+### Not fixed
+- CJK search still has no partial-word lexical matching (FTS5 `unicode61` indexes a run of CJK characters as one token); the dense leg's character n-grams find such text, as the new test shows.
+- No concrete failing case was found for a vector-dimension mismatch after an embedder change (the id check already triggers a re-embed), so nothing was changed there.
+
+### Tests
+- Backend unit: 135 passed (22 suites; unchanged).
+- Backend e2e: 181 passed (20 suites; was 174), new `rag-agent.e2e-spec.ts` (subtask re-sent after a parent rename, bad `since` values `400`, regenerate reuses the user message, a mismatched `retryOf` stored as new, approving at the rate limit, `409 CONVERSATION_BUSY`, a turn sent right after another waits). All seven fail on the previous commit.
+- AI service: 424 passed (was 407), new `test_rag_round10.py` (Russian/Greek terms and retrieval, sentence splitting, spaceless/CJK chunking, tables, code fences, `C#` heading, abstain without terms, failed and successful full reindex, change during sync, background sync loop, purge forgets query vectors, v2 embedder id, citation ranges and semicolons, deadline and crash after a write). All 17 fail on the previous commit. Four existing tests updated for the `local-hash-1024-v2` id. Evals unchanged (62 scenarios, recall 100%).
+- Frontend: 204 passed (38 files; was 201), new `regenerate.test.ts` (Regenerate sends `retryOf`, does not repeat it, the mock API stores the user message once). Two of three fail on the previous commit.
+- `npm run lint`, `npm run build` (backend, frontend) and `npx oxlint` (0 errors, 44 warnings as before) clean; smoke run of backend + AI service with the demo user: AI health 200 with embedder `local-hash-1024-v2`, `since=2026-W51-3` `400`, a Russian note found by a Russian query, `???` returned no results, full reindex twice (199 chunks, index kept), chat `503 AI_DISABLED` without keys.

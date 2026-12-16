@@ -16,7 +16,7 @@ def client(**overrides) -> TestClient:
 def test_health_without_keys_reports_ai_disabled() -> None:
     body = client().get("/health").json()
     assert body == {"status": "ok", "aiEnabled": False, "providers": [], "primary": None,
-                    "rag": {"enabled": True, "ready": True, "embedder": "local-hash-1024-v1", "lexical": "fts5"}}
+                    "rag": {"enabled": True, "ready": True, "embedder": "local-hash-1024-v2", "lexical": "fts5"}}
 
 
 def test_health_auto_order_is_claude_groq_gemini() -> None:

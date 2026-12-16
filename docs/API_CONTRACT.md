@@ -163,8 +163,10 @@ ChatMessage { id, conversationId, role: 'user'|'assistant', content: string, eve
 - `GET /api/ai/usage?days=1..90` (default 30) → `AiUsage` (Round 2)
 - `GET|POST|PATCH|DELETE /api/ai/memories…` — long-term memory (Round 2, see below)
 - `POST /api/ai/chat` → **Server-Sent Events** (`text/event-stream`). Body:
-  `{ conversationId?: string, message?: string, action?: { id: string, approved: boolean }, context?: { page?: string, entityType?: 'task'|'prospect'|'project', entityId?: string } }`
+  `{ conversationId?: string, message?: string, action?: { id: string, approved: boolean }, context?: { page?: string, entityType?: 'task'|'prospect'|'project', entityId?: string }, retryOf?: string /* Round 10 */ }`
   Either `message` (a new user turn) or `action` (answer to a pending confirmation) is required.
+  `retryOf` (Round 10) = id of the stored assistant message a regenerate replaces; when it is the conversation's last message and the user message before it has the same text, that answer is replaced and the user message is not stored again. Otherwise the turn is stored as new.
+  Only one turn runs per conversation: a second request waits up to 3 s for the running one, then `409 { error: 'CONVERSATION_BUSY', message }` (Round 10).
 - `POST /api/ai/insights/prospect/:id` → `{ summary: string, score: number, nextSteps: string[], risks: string[], emailDraft?: { subject, body } }`
 - `POST /api/ai/briefing` → `{ greeting: string, summary: string, focus: { title: string, reason: string, taskId?: string, prospectId?: string }[], warnings: string[] }`
 - `POST /api/ai/tasks/:id/breakdown` `{ create?: boolean }` → `{ subtasks: { title: string, estimateMinutes: number }[], created: Task[] }`
@@ -237,6 +239,7 @@ CorpusItem { id: string /* `${sourceType}:${entityId}` */, sourceType: 'doc'|'pr
   metadata: { kind?: string, stage?: string, prospectId?: string|null, projectId?: string|null, tags?: string[], occurredAt?: string } }
 ```
   `deletedIds` lists corpus ids removed since `since` (backend keeps tombstones). With no `since`, returns everything.
+  `since` must be an ISO 8601 date-time (`400` otherwise, Round 10). A task's `updatedAt` also moves when its parent task, prospect or project changes, since its text carries their names (Round 10).
 - After any change to docs/prospects/activities/tasks/projects the backend fires (non-blocking, ignore failures) `POST {AI_URL}/v1/rag/sync {userToken}` so the index stays fresh.
 - `GET /api/ai/rag/stats` → proxied `{ chunks, documents, lastSyncedAt, embedder: string }`
 - `POST /api/ai/rag/search` `{ query, k?, sourceTypes? }` → proxied `{ query, rewrittenQueries: string[], results: RetrievedChunk[], timingsMs: Record<string, number> }` (powers a "retrieval playground" in the UI)
@@ -638,3 +641,15 @@ AccountExport {
 - Groq and Gemini streams that end without a finish reason are provider failures (fallback to the next provider when nothing was streamed yet, `error` otherwise) instead of a finished answer; a half-streamed tool call is never run.
 - Tool-argument validation follows JSON Schema (ECMA-262) pattern semantics: `$` matches only at the very end, so ids, dates and times with a trailing newline are refused; `NaN` and `±Infinity` (accepted by Python's JSON parser) are refused for `number`/`integer` arguments.
 - Web app: a stream that ends without `done`, `error` or `confirm` shows "The connection closed before the answer was complete"; a stored confirmation shows as approved (the action ran) or cancelled after a reload instead of "No longer pending".
+
+## Bug fixes: the RAG pipeline and agent-loop leftovers (Round 10)
+
+- `POST /api/ai/chat`: new optional `retryOf` (see above); the web app sends it on Regenerate after an answered message, so the user message is no longer stored twice. Two turns in one conversation (two tabs) no longer run at once: the second waits up to 3 s, then gets `409 CONVERSATION_BUSY`.
+- AI rate limit: answering a confirmation (`action` with no `message`) is not counted against `AI_RATE_LIMIT` and is allowed when the limit is reached; the response still carries `X-RateLimit-Remaining-AI`.
+- `GET /api/knowledge/corpus?since=` accepts only ISO 8601 date-times (`2026-W51-3`, `2026-350` or free text used to give `500`); subtasks are re-sent after their parent task, prospect or project changes.
+- AI service RAG: tokenisation covers every script (Cyrillic, Greek, CJK, Arabic …; accents are folded only on Latin letters), so non-Latin text is searchable; the local embedder's id is now `local-hash-1024-v2` (the first sync after upgrading re-embeds everything once).
+- Chunking: abbreviations are matched only as whole words; text without spaces (CJK, long URLs, base64) is split by size; oversized Markdown tables repeat their header row in each chunk and oversized code blocks keep their fences; headings such as `## C#` keep a trailing `#`.
+- Retrieval: a query with no content words (`???`) or a zero query vector abstains instead of returning arbitrary chunks.
+- Sync: `POST /v1/rag/reindex` rebuilds in place and keeps the existing index when fetching the corpus fails (it used to be emptied first); a change notification that arrives while a sync runs is synced right after instead of being lost. Purge also drops the user's cached query vectors.
+- Citations: `[1; 2]` and ranges such as `[2-3]` are recognised; the citation guard expands and checks ranges, drops refs with no source and writes every kept marker as `[1, 2]`; a range spanning 10 or more refs (`[1-100]`) is left as plain text.
+- Chat stream: when the 300-second request limit or an internal crash stops a run after a write, the `error` says the changes are saved and asks the user to continue (it used to say "Please try again").

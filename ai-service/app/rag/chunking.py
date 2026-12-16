@@ -13,13 +13,17 @@ text is kept separately for display.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .text import approx_tokens, split_sentences
+from .text import approx_tokens, split_sentences, word_tokens
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+#: An optional closing run of `#` only counts after a space ("## Rates for C#" keeps its "#").
+_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
+_TABLE_ROW = re.compile(r"^\s*\|")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _LIST_ITEM = re.compile(r"^\s*([-*+]|\d+[.)])\s+")
 
@@ -92,25 +96,81 @@ def _sections(text: str) -> list[_Section]:
     return [s for s in sections if s.blocks] or ([_Section([], [text.strip()])] if text.strip() else [])
 
 
+def _pack_lines(lines: list[str], max_tokens: int, head: list[str], tail: list[str]) -> list[str]:
+    """Group lines into units of at most `max_tokens`, each wrapped in `head`/`tail` (fence or table header).
+
+    Keeps the lines of a code block or a table together (one row per line, the header repeated on
+    every piece) instead of flattening them into run-on prose or one unit per line.
+    """
+    budget = max(1, max_tokens - approx_tokens("\n".join(head + tail)))
+    units: list[str] = []
+    current: list[str] = []
+    size = 0
+    for line in lines:
+        cost = approx_tokens(line)
+        if current and size + cost > budget:
+            units.append("\n".join(head + current + tail))
+            current, size = [], 0
+        if cost > budget:  # one huge line: cut it on its own
+            units.extend("\n".join(head + [piece] + tail) for piece in _split_words(line, budget))
+            continue
+        current.append(line)
+        size += cost
+    if current:
+        units.append("\n".join(head + current + tail))
+    return units
+
+
+def _split_words(text: str, max_tokens: int) -> list[str]:
+    """Last resort: cut text at word boundaries, and a word with no spaces in it (CJK, a URL) by characters."""
+    pieces: list[str] = []
+    current: list[str] = []
+    size = 0.0
+    for word in text.split():
+        cost = word_tokens(word)
+        if cost > max_tokens:
+            if current:
+                pieces.append(" ".join(current))
+                current, size = [], 0.0
+            n = int(math.ceil(cost / max_tokens))
+            step = int(math.ceil(len(word) / n))
+            pieces.extend(word[i : i + step] for i in range(0, len(word), step))
+            continue
+        if current and size + cost > max_tokens:
+            pieces.append(" ".join(current))
+            current, size = [], 0.0
+        current.append(word)
+        size += cost
+    if current:
+        pieces.append(" ".join(current))
+    return pieces
+
+
 def _units(block: str, max_tokens: int) -> list[str]:
     """Break a block that is too big into sentence units (and words only as a last resort)."""
     if approx_tokens(block) <= max_tokens:
         return [block]
-    if _FENCE.match(block) or block.count("\n") >= 2 and all(_LIST_ITEM.match(line) for line in block.split("\n") if line.strip()):
-        lines = [line for line in block.split("\n") if line.strip()]
-        if len(lines) > 1:
-            out: list[str] = []
-            for line in lines:
-                out.extend(_units(line, max_tokens))
-            return out
+    lines = [line for line in block.split("\n") if line.strip()]
+    if _FENCE.match(block) and len(lines) > 1:
+        opener = lines[0].strip()
+        closed = len(lines) > 1 and _FENCE.match(lines[-1]) is not None
+        body = lines[1:-1] if closed else lines[1:]
+        fence = _FENCE.match(opener).group(1)  # type: ignore[union-attr]
+        return _pack_lines(body, max_tokens, [opener], [fence])
+    if len(lines) > 1 and all(_TABLE_ROW.match(line) for line in lines):
+        head = lines[:2] if _TABLE_RULE.match(lines[1]) else lines[:1]
+        return _pack_lines(lines[len(head):], max_tokens, head, [])
+    if block.count("\n") >= 2 and all(_LIST_ITEM.match(line) for line in lines):
+        out: list[str] = []
+        for line in lines:
+            out.extend(_units(line, max_tokens))
+        return out
     units: list[str] = []
     for sentence in split_sentences(block.replace("\n", " ")):
         if approx_tokens(sentence) <= max_tokens:
             units.append(sentence)
             continue
-        words = sentence.split()
-        step = max(1, int(max_tokens * 3 / 4))
-        units.extend(" ".join(words[i : i + step]) for i in range(0, len(words), step))
+        units.extend(_split_words(sentence, max(1, int(max_tokens * 3 / 4))))
     return units
 
 

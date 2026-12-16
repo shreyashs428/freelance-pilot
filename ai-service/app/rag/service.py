@@ -122,8 +122,13 @@ class RagService:
 
         async def run() -> None:
             try:
-                await asyncio.sleep(DEBOUNCE_SECONDS)
-                await self.sync_manager.sync(backend, user_id)
+                # Notifications that arrive while the sync runs are coalesced into this task: go round again
+                # for them (the sync leaves the user dirty when a change came in after it read the corpus).
+                while True:
+                    await asyncio.sleep(DEBOUNCE_SECONDS)
+                    await self.sync_manager.sync(backend, user_id)
+                    if not self.sync_manager.is_dirty(user_id):
+                        break
             except Exception as exc:  # noqa: BLE001 - background work must never crash the loop
                 log.warning("background RAG sync failed: %s", exc)
             finally:
@@ -147,6 +152,9 @@ class RagService:
             self.store.clear_user(uid)
             self.sync_manager.forget(uid)
         self.results_cache.clear_user(uid)
+        # Cached query vectors are keyed by the IDF revision, which starts again at 1 for the new index: vectors
+        # built with the purged index's IDF table would otherwise be reused (and the user's queries kept).
+        self.cache.forget(uid)
         self._users = {k: v for k, v in self._users.items() if v[0] != uid}
         log.info("purged the retrieval index of user %s (%d chunks)", uid[:8], chunks)
         return {"chunks": chunks}

@@ -12,7 +12,11 @@ import unicodedata
 
 _WS = re.compile(r"[ \t\f\v]+")
 _MANY_NL = re.compile(r"\n{3,}")
-_TOKEN = re.compile(r"[a-z0-9]+(?:['’][a-z]+)?")
+#: Letters and digits of any script (not only a-z: Cyrillic, Greek, CJK… were dropped entirely and could not be
+#: searched); an apostrophe inside a word is kept ("o'brien", "client's").
+_TOKEN = re.compile(r"[^\W_]+(?:['’][^\W_]+)?")
+#: Scripts written without spaces: every character costs about one model token.
+_DENSE_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\u0e00-\u0e7f]")
 _WORD = re.compile(r"\S+")
 
 STOPWORDS = frozenset(
@@ -26,7 +30,9 @@ STOPWORDS = frozenset(
 )
 
 _ABBREV = ("e.g.", "i.e.", "etc.", "mr.", "mrs.", "ms.", "dr.", "vs.", "approx.", "inc.", "ltd.", "no.", "st.", "jan.", "feb.", "aug.", "sept.", "oct.", "nov.", "dec.")
-_SENT_END = re.compile(r"(?<=[.!?…])[\"')\]]*\s+(?=[\"'(\[]?[A-Z0-9*_#-])")
+_SENT_END = re.compile(r"(?<=[.!?…])[\"')\]]*\s+(?=[\"'(\[]?[A-Z0-9*_#-])|(?<=[。！？])\s*")
+#: An abbreviation only counts as a whole word ("no." but not the end of "piano.", "st." but not "first.").
+_ABBREV_RE = re.compile(r"(?<![\w.])(" + "|".join(re.escape(a) for a in _ABBREV) + r")", re.IGNORECASE)
 
 
 def normalize_text(text: str) -> str:
@@ -37,9 +43,22 @@ def normalize_text(text: str) -> str:
 
 
 def fold(text: str) -> str:
-    """Lowercase and strip diacritics ("Café" -> "cafe")."""
-    decomposed = unicodedata.normalize("NFKD", text.lower())
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    """Lowercase and strip diacritics from Latin letters ("Café" -> "cafe").
+
+    Only marks on Latin letters are dropped, like SQLite FTS5's `remove_diacritics` does: the marks of
+    other scripts are part of the letter (Cyrillic "й", Greek "ά", Hangul jamo) and the result is
+    recomposed, so query terms and the FTS index agree.
+    """
+    out: list[str] = []
+    latin = False
+    for ch in unicodedata.normalize("NFKD", text.lower()):
+        if unicodedata.combining(ch):
+            if latin:
+                continue
+        else:
+            latin = ch < "\u0250" or "\u1e00" <= ch <= "\u1eff"
+        out.append(ch)
+    return unicodedata.normalize("NFC", "".join(out))
 
 
 def tokenize(text: str) -> list[str]:
@@ -76,17 +95,27 @@ def stem(word: str) -> str:
 
 def content_terms(text: str) -> list[str]:
     """Tokens without stopwords (order kept)."""
-    return [t for t in tokenize(text) if t not in STOPWORDS and len(t) > 1]
+    return [t for t in tokenize(text) if t not in STOPWORDS and (len(t) > 1 or not t.isascii())]
 
 
 def content_stems(text: str) -> list[str]:
     return [stem(t) for t in content_terms(text)]
 
 
+def word_tokens(word: str) -> float:
+    """Approximate model tokens of one whitespace-separated word.
+
+    ~1.33 for an English word; a long run without spaces (a URL, base64, a CJK sentence) costs much
+    more: it used to count as one word, so a 50,000-character blob was "2 tokens" and became one chunk.
+    """
+    dense = len(_DENSE_SCRIPT.findall(word)) if not word.isascii() else 0
+    rest = len(word) - dense
+    return dense + (max(4 / 3, rest / 6) if rest else 0.0)
+
+
 def approx_tokens(text: str) -> int:
     """Rough sub-word token count (~1.33 tokens per whitespace word for English prose)."""
-    words = len(_WORD.findall(text or ""))
-    return int(math.ceil(words * 4 / 3))
+    return int(math.ceil(sum(word_tokens(w) for w in _WORD.findall(text or ""))))
 
 
 def split_sentences(text: str) -> list[str]:
@@ -94,13 +123,11 @@ def split_sentences(text: str) -> list[str]:
     text = text.strip()
     if not text:
         return []
-    protected = text
-    for i, abbr in enumerate(_ABBREV):
-        protected = re.sub(re.escape(abbr), lambda m, i=i: m.group(0).replace(".", f"\x00{i}\x00"), protected, flags=re.IGNORECASE)
+    protected = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", "\x00"), text)
     parts = _SENT_END.split(protected)
     out = []
     for part in parts:
-        restored = re.sub(r"\x00\d+\x00", ".", part).strip()
+        restored = part.replace("\x00", ".").strip()
         if restored:
             out.append(restored)
     return out

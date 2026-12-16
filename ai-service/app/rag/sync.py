@@ -104,6 +104,9 @@ class SyncManager:
     def mark_dirty(self, user_id: str) -> None:
         self._dirty.add(user_id)
 
+    def is_dirty(self, user_id: str) -> bool:
+        return user_id in self._dirty
+
     def forget(self, user_id: str) -> None:
         """Drops the in-memory sync state of a purged user (the lock itself stays: a waiter may hold it)."""
         self._dirty.discard(user_id)
@@ -117,20 +120,25 @@ class SyncManager:
             if not (force or full) and not self.due(user_id) and self.store.get_index(user_id) is not None:
                 return SyncReport(user_id, skipped=True, embedder=(self.store.get_index(user_id) or IndexState(user_id)).embedder)
             started = time.perf_counter()
-            report = await self._sync_locked(backend, user_id, full=full)
+            # Cleared before the corpus is read, not after: a change notified while this sync runs may be
+            # missing from what it reads, so it has to leave the index dirty for the next one.
+            self._dirty.discard(user_id)
+            try:
+                report = await self._sync_locked(backend, user_id, full=full)
+            except BaseException:
+                self._dirty.add(user_id)
+                raise
             report.duration_ms = (time.perf_counter() - started) * 1000
             self._last[user_id] = time.monotonic()
-            self._dirty.discard(user_id)
             log.info("rag sync user=%s full=%s received=%s changed=%s deleted=%s embedded=%s %.0fms", user_id[:8], report.full,
                      report.received, report.changed, report.deleted, report.embedded, report.duration_ms)
             return report
 
     async def _sync_locked(self, backend: BackendClient, user_id: str, *, full: bool) -> SyncReport:
         state = self.store.get_index(user_id)
-        if full and state is not None:
-            self.store.clear_user(user_id)
-            state = None
-        since = state.watermark if state is not None else None
+        # A full reindex rebuilds every item from a fresh full read, but the old index stays in place until
+        # that read succeeded: clearing it first left the user with nothing when the backend failed.
+        since = state.watermark if state is not None and not full else None
         corpus = await backend.get("/knowledge/corpus", since=since)
         if not isinstance(corpus, dict):
             raise BackendError(502, "The knowledge corpus response was not understood.")
@@ -151,7 +159,7 @@ class SyncManager:
         changed: list[tuple[dict[str, Any], str]] = []
         for item in items:
             h = item_hash(item)
-            if known.get(str(item["id"])) == h:
+            if not full and known.get(str(item["id"])) == h:
                 report.unchanged += 1
             else:
                 changed.append((item, h))
@@ -187,7 +195,7 @@ class SyncManager:
 
         # ---- embeddings (outside the write transaction: may await the network)
         total_chunks = self.store.count_chunks(user_id)
-        reembed_all = current is None or current.id != embedder.id
+        reembed_all = full or current is None or current.id != embedder.id
         idf = None
         if embedder.is_local:
             fitted = state.idf_fitted_chunks

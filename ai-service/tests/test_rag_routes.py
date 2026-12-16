@@ -100,7 +100,7 @@ def test_reindex_and_stats(backend) -> None:
     assert body["status"] == "reindexed" and body["full"] is True and body["stats"]["documents"] == 30
     stats = c.get("/v1/rag/stats", headers={**KEY, "X-User-Token": "t"}).json()
     assert stats["documents"] == 30 and stats["chunks"] >= 30 and stats["vectors"] == stats["chunks"]
-    assert stats["embedder"] == "local-hash-1024-v1" and stats["lexical"] == "fts5"
+    assert stats["embedder"] == "local-hash-1024-v2" and stats["lexical"] == "fts5"
     assert stats["bySourceType"]["doc"] == 10
     assert c.post("/v1/rag/stats", json={"userToken": "t"}, headers=KEY).json()["documents"] == 30
 

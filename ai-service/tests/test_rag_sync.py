@@ -26,7 +26,7 @@ async def test_first_sync_indexes_everything_with_contextual_headers() -> None:
     stats = store.stats("u1")
     assert stats["documents"] == 4 and stats["chunks"] == 4 and stats["vectors"] == 4
     state = store.get_index("u1")
-    assert state.embedder == "local-hash-1024-v1" and state.watermark == backend.generated and state.idf is not None
+    assert state.embedder == "local-hash-1024-v2" and state.watermark == backend.generated and state.idf is not None
     activity = next(r for r in store.get_chunks("u1", list(store.vectors("u1", state.embedder))).values() if r.corpus_id == "activity:a1")
     # header resolved the prospect name from the prospect item in the same corpus
     assert activity.context_text.startswith("[Activity: Call with Jane | call | Jane Doe (Acme Corp)]")
@@ -107,7 +107,7 @@ async def test_embedder_change_triggers_full_reembed() -> None:
     report = await manager.sync(backend, "u1", force=True)
     assert report.reembedded_all and report.embedder == remote.id and len(remote.doc_texts) == 4
     assert store.get_index("u1").embedder == remote.id
-    assert len(store.vectors("u1", remote.id)) == 4 and store.vectors("u1", "local-hash-1024-v1") == {}
+    assert len(store.vectors("u1", remote.id)) == 4 and store.vectors("u1", "local-hash-1024-v2") == {}
 
 
 async def test_embedding_failure_keeps_chunks_lexical_and_backfills_later() -> None:
@@ -126,8 +126,8 @@ async def test_failed_migration_keeps_the_old_vectors() -> None:
     reg.by_id[broken.id] = broken
     reg.preferred = broken
     report = await manager.sync(backend, "u1", force=True)
-    assert report.embed_error and store.get_index("u1").embedder == "local-hash-1024-v1"
-    assert len(store.vectors("u1", "local-hash-1024-v1")) == 4
+    assert report.embed_error and store.get_index("u1").embedder == "local-hash-1024-v2"
+    assert len(store.vectors("u1", "local-hash-1024-v2")) == 4
 
 
 async def test_local_idf_refit_on_corpus_drift() -> None:

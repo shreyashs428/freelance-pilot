@@ -160,7 +160,8 @@ export class CorpusService {
           t.completedAt && `Completed: ${t.completedAt.slice(0, 10)}`,
           t.description && `\n${t.description}`,
         ),
-        updatedAt: maxIso(t.updatedAt, pUpdated(t.prospectId), prUpdated(t.projectId)),
+        // The parent's title is part of the text ("Subtask of: …"): renaming the parent changes this item too.
+        updatedAt: maxIso(t.updatedAt, parent?.updatedAt, pUpdated(t.prospectId), prUpdated(t.projectId)),
         metadata: {
           tags: t.tags ?? [],
           prospectId: t.prospectId,

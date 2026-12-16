@@ -31,6 +31,13 @@ export class RateWindow {
     return { allowed: true, remaining: this.limit - entry.count, retryAfter };
   }
 
+  /** Requests left in the current window without recording one. */
+  remaining(key: string, now: number = Date.now()): number {
+    const entry = this.hits.get(key);
+    if (!entry || entry.resetAt <= now) return this.limit;
+    return Math.max(0, this.limit - entry.count);
+  }
+
   /** Drops expired windows now and then so the map cannot grow without bound. */
   private sweep(now: number): void {
     if (now - this.lastSweep < this.windowMs) return;

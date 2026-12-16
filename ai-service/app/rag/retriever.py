@@ -144,7 +144,9 @@ class Retriever:
         items = [(cid, v) for cid, v in vectors.items() if allowed is None or cid in allowed]
         results = []
         for q in qvecs:
-            if q is None:
+            if q is None or not any(q):
+                # A zero vector (the local embedder found no features: "???") ranks every chunk at 0.0;
+                # that ranking is noise and must not feed the fusion.
                 results.append([])
                 continue
             results.append(heapq.nlargest(limit, ((cid, dot(q, v)) for cid, v in items), key=lambda x: x[1]))

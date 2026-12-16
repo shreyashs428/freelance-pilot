@@ -28,7 +28,7 @@ async def test_local_embedder_is_deterministic_and_normalised() -> None:
     b = (await e.embed_documents(["Logo design package price"]))[0]
     assert list(a) == list(b) and len(a) == 1024
     assert math.isclose(math.sqrt(dot(a, a)), 1.0, rel_tol=1e-5)
-    assert e.id == "local-hash-1024-v1"
+    assert e.id == "local-hash-1024-v2"
 
 
 async def test_local_embedder_similarity_sanity() -> None:

@@ -761,7 +761,7 @@ async function* say(text: string): AsyncGenerator<AgentEvent | { pause: number }
   }
 }
 
-function chatStream(body: { conversationId?: string; message?: string; action?: { id: string; approved: boolean } }, signal?: AbortSignal | null) {
+function chatStream(body: { conversationId?: string; message?: string; retryOf?: string; action?: { id: string; approved: boolean } }, signal?: AbortSignal | null) {
   const enc = new TextEncoder()
   let convId = body.conversationId && db.conversations.some((c) => c.id === body.conversationId) ? body.conversationId : undefined
   const firstTurn = !convId
@@ -771,7 +771,13 @@ function chatStream(body: { conversationId?: string; message?: string; action?: 
   }
   const conversationId = convId
   const messageId = newId('m')
-  if (body.message) db.messages.push({ id: newId('m'), conversationId, role: 'user', content: body.message, events: [], createdAt: iso() })
+  // Same rule as the API: a retry reuses the stored user message and replaces the answer it names.
+  const thread = db.messages.filter((m) => m.conversationId === conversationId)
+  let tail = thread.at(-1)
+  if (body.retryOf && tail?.role === 'assistant' && tail.id === body.retryOf) tail = thread.at(-2)
+  const reuse = !!body.message && !!body.retryOf && tail?.role === 'user' && tail.content === body.message
+  if (reuse) db.messages = db.messages.filter((m) => !(m.conversationId === conversationId && m.id === body.retryOf))
+  else if (body.message) db.messages.push({ id: newId('m'), conversationId, role: 'user', content: body.message, events: [], createdAt: iso() })
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const events: AgentEvent[] = []

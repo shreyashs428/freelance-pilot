@@ -1,8 +1,8 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsIn, IsISO8601, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 import { KNOWLEDGE_KINDS, type KnowledgeKind } from '../common/enums';
-import { IsOptionalNotNull, IsTags, Trim } from '../common/validation/validators';
+import { IsOptionalNotNull, IsTags, IsTimestamp, Trim } from '../common/validation/validators';
 
 export const MAX_DOC_CHARS = 200_000;
 
@@ -37,6 +37,7 @@ export class KnowledgeQueryDto {
 export class CorpusQueryDto {
   @ApiPropertyOptional({ description: 'ISO timestamp (the previous response generatedAt)' })
   @IsOptional()
-  @IsISO8601({}, { message: 'since must be an ISO-8601 timestamp' })
+  // Round 10: IsISO8601 let week/ordinal dates through ("2026-W51-3"), which `new Date()` cannot read: 500.
+  @IsTimestamp()
   since?: string;
 }

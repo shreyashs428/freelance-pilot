@@ -87,8 +87,9 @@ def heuristic_rerank(
         s = sets[id(c)]
         # synonym-aware coverage: a term matched only through a synonym counts 70%
         match = {t: (1.0 if t in s else 0.7 if syn.get(t, set()) & s else 0.0) for t in q}
-        coverage = sum(weight[t] * m for t, m in match.items()) / total_w if q else 1.0
-        matched_frac = (sum(1 for m in match.values() if m) / len(q)) if q else 1.0
+        # A query without content words ("???", "what is it?") explains nothing: no lexical evidence at all.
+        coverage = sum(weight[t] * m for t, m in match.items()) / total_w if q else 0.0
+        matched_frac = (sum(1 for m in match.values() if m) / len(q)) if q else 0.0
         phrase = (len(q_bigrams & _bigrams(texts[id(c)])) / len(q_bigrams)) if q_bigrams else coverage
         title_stems = set(content_stems(f"{ch.title} {ch.heading or ''}"))
         title = (sum(1 for t in q if t in title_stems) / len(q)) if q else 0.0
@@ -112,9 +113,11 @@ def heuristic_rerank(
         c.heuristic = round(score, 6)
         c.final = c.heuristic
         dense = c.dense or 0.0
-        c.relevant = (not q) or coverage >= 0.2 or dense >= dense_floor
+        # Without content words only the embedding can vouch for a passage (it used to make every candidate
+        # "relevant" and "strong", so "???" returned the top six records of the index as matches).
+        c.relevant = coverage >= 0.2 or dense >= dense_floor
         # strong = most of the query is explained (weighted AND unweighted), or a confident dense match
-        c.strong = (not q) or (coverage >= 0.45 and matched_frac >= 0.5) or dense >= dense_floor * 1.5
+        c.strong = (coverage >= 0.45 and matched_frac >= 0.5) or dense >= dense_floor * 1.5
         c.features = {"coverage": round(coverage, 3), "matched": round(matched_frac, 3), "phrase": round(phrase, 3), "title": round(title, 3), "recency": round(recency, 3),
                       "prior": round(prior, 3), "entity": entity, "rrf": round(rrf_norm, 3)}
 

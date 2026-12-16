@@ -22,12 +22,14 @@ from .errors import BackendError, SessionExpiredError, api_error
 from .features import AIFailedError, daily_briefing, draft_email, prospect_insights, task_breakdown
 from .proposals import generate_proposal
 from .providers import build_providers
+from .prompts import SAVED_CHANGES_NOTE
 from .providers.base import Provider
 from .rag.service import RagContext, RagService
 from .security import RequestGuardMiddleware, require_ai_enabled, require_internal_key
 from .timeutil import get_zone, now_in
 from .tools import compact as C
 from .tools.base import ToolContext, UserProfile
+from .tools.registry import get_tool
 
 log = logging.getLogger("ai.main")
 
@@ -244,7 +246,7 @@ async def sse_stream(
             raise
         except Exception:  # noqa: BLE001
             log.exception("event producer crashed")
-            await queue.put({"type": "error", "message": "Something went wrong on my side. Please try again."})
+            await queue.put({"type": "error", "crashed": True})
         finally:
             await queue.put(None)
 
@@ -252,12 +254,18 @@ async def sse_stream(
     deadline = loop.time() + timeout
     task = asyncio.create_task(produce())
     done_sent = False
+    #: Successful write/confirm steps already streamed: once data changed, a stop must not say "try again".
+    writes = 0
+
+    def stopped(message: str) -> dict[str, Any]:
+        return {"type": "error", "message": f"{message} {SAVED_CHANGES_NOTE if writes else 'Please try again.'}"}
+
     try:
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 log.warning("chat request hit the %.0fs deadline", timeout)
-                yield sse({"type": "error", "message": "This request took too long and was stopped."})
+                yield sse(stopped("This request took too long and was stopped."))
                 break
             try:
                 item = await asyncio.wait_for(queue.get(), timeout=min(heartbeat, remaining))
@@ -269,6 +277,12 @@ async def sse_stream(
                 break
             if item.get("type") == "done":
                 done_sent = True
+            elif item.get("type") == "tool_result" and item.get("ok"):
+                tool = get_tool(str(item.get("name")))
+                if tool is not None and tool.kind in ("write", "confirm"):
+                    writes += 1
+            elif item.get("type") == "error" and item.get("crashed") is True:
+                item = stopped("Something went wrong on my side.")
             yield sse(item)
             if done_sent:
                 break

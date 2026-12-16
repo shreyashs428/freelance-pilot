@@ -148,7 +148,11 @@ export const useChatStore = create<ChatState>()((set, get) => {
       // Replaying a request whose answer already changed data would make those changes twice.
       if (last?.role === 'assistant' && hasSavedChanges(last)) return
       if (last?.role === 'assistant' && (last.error || last.stopped)) set({ messages: messages.slice(0, -1) })
-      await run(lastRequest)
+      // The user message is already stored with the answer being replaced: name that answer so the API reuses the
+      // message instead of storing it a second time (which the agent then saw twice in its history).
+      const retryOf = lastRequest.message && last?.role === 'assistant' ? (last.serverId ?? undefined) : undefined
+      const { retryOf: _previous, ...request } = lastRequest
+      await run(retryOf ? { ...request, retryOf } : request)
     },
 
     stop: () => {
