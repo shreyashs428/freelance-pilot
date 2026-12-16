@@ -62,19 +62,25 @@ interface ProspectSpec {
   /** For won prospects: months ago (0 = this month). */
   wonMonthsAgo?: number;
   lostReason?: string;
+  /** Round 4: expected close date, days from today (open deals). */
+  closeIn?: number;
+  /** Round 4: for lost deals, the stage they were lost from (stage history). */
+  lostFrom?: ProspectStage;
+  /** Round 4: days the deal has been in its current stage (default: 30% of its age). */
+  inStageDays?: number;
 }
 
 const PROSPECTS: ProspectSpec[] = [
-  { key: 'acme', name: 'Sarah Chen', company: 'Acme Analytics', email: 'sarah.chen@acme-analytics.io', phone: '+1 415 555 0142', website: 'https://acme-analytics.io', source: 'referral', stage: 'proposal', value: 18000, tags: ['saas', 'dashboard', 'priority'], createdDaysAgo: 21, notes: 'VP Product. Referred by Jonas Weber (Quanta Labs). Wants to replace slow Metabase dashboards with a custom React analytics app for ~40 internal users and 300 customer accounts. CTO Mark Liu is the technical decision maker; budget approved for Q1. Key requirement: hourly data refresh from Snowflake.' },
-  { key: 'northwind', name: 'Marcus Webb', company: 'Northwind Logistics', email: 'marcus.webb@northwind-logistics.com', phone: '+1 312 555 0178', website: 'https://northwind-logistics.com', source: 'linkedin', stage: 'negotiation', value: 32000, tags: ['logistics', 'retainer', 'existing-client'], createdDaysAgo: 40, notes: 'Head of Operations. I built their route-optimisation dashboard last spring. Negotiating a 40h/month maintenance retainer at $90/h. CFO Dana Ortiz is involved in pricing; their lawyer cares about IP ownership.' },
-  { key: 'bloom', name: 'Priya Patel', company: 'Bloom Wellness', email: 'priya@bloomwellness.co', website: 'https://bloomwellness.co', source: 'website', stage: 'qualified', value: 9500, tags: ['shopify', 'ecommerce', 'wellness'], createdDaysAgo: 14, notes: 'Founder. Shopify Plus store; wants subscription boxes and a quiz-based product recommender. Budget $8–10k, must launch before Valentine\'s Day.' },
-  { key: 'lumen', name: 'Daniel Okafor', company: 'Lumen Fintech', email: 'daniel@lumenfintech.com', website: 'https://lumenfintech.com', source: 'cold_outreach', stage: 'contacted', value: 24000, tags: ['fintech', 'security', 'react-native'], createdDaysAgo: 10, notes: 'CTO. Came from my cold-email template (security audit offer). Needs a pentest-ready auth refactor of their React Native app: biometric login, refresh-token rotation. Raising a Series A.' },
-  { key: 'fjord', name: 'Emma Larsen', company: 'Fjord Studio', email: 'emma@fjordstudio.dk', website: 'https://fjordstudio.dk', source: 'upwork', stage: 'lead', value: 6000, tags: ['agency', 'nextjs', 'migration'], createdDaysAgo: 3, notes: 'Brand agency in Copenhagen. Upwork inquiry: migrate 3 client sites from Webflow to Next.js. Fixed budget $6k may be tight for three sites.' },
-  { key: 'kite', name: 'Tom Becker', company: 'Kite Robotics', email: 'tom.becker@kiterobotics.de', source: 'linkedin', stage: 'lead', value: 15000, tags: ['iot', 'hardware', 'dashboard'], createdDaysAgo: 6, notes: 'Met at the Berlin IoT meetup. Fleet telemetry dashboard for warehouse robots. Busy until after CES.' },
-  { key: 'brightpath', name: 'Noah Fischer', company: 'Brightpath Education', email: 'noah.fischer@brightpath.edu', source: 'referral', stage: 'proposal', value: 11000, tags: ['edtech', 'lti', 'ferpa'], createdDaysAgo: 25, notes: 'Director of Learning Technology. Canvas LTI 1.3 integration for course analytics. Proposal needs board approval; FERPA compliance questions answered.' },
-  { key: 'copperline', name: 'Ava Thompson', company: 'Copperline Media', email: 'ava@copperline.fm', source: 'upwork', stage: 'qualified', value: 7200, tags: ['media', 'supabase', 'analytics'], createdDaysAgo: 9, notes: 'Runs a podcast network. Wants a listener analytics portal on top of their existing Supabase project. Estimated 75–85 hours.' },
-  { key: 'harbor', name: 'Ben Carter', company: 'Harbor Health', email: 'ben.carter@harborhealth.org', phone: '+1 617 555 0110', source: 'website', stage: 'negotiation', value: 21000, tags: ['healthcare', 'hipaa', 'forms'], createdDaysAgo: 30, notes: 'Product lead. HIPAA-compliant patient intake forms. Requires a BAA; I sent redlines (liability cap = fees paid, 30-day breach notification). They may start with a 2-week paid discovery.' },
-  { key: 'atlas', name: 'Lucia Romero', company: 'Atlas Legal', email: 'lucia.romero@atlaslegal.com', source: 'cold_outreach', stage: 'lost', value: 14000, tags: ['legal', 'document-automation'], createdDaysAgo: 50, lostReason: 'Chose to hire an in-house developer', notes: 'Operations manager. Document automation for contract templates. Lost to an in-house hire; open to overflow work in Q2.' },
+  { key: 'acme', closeIn: 26, name: 'Sarah Chen', company: 'Acme Analytics', email: 'sarah.chen@acme-analytics.io', phone: '+1 415 555 0142', website: 'https://acme-analytics.io', source: 'referral', stage: 'proposal', value: 18000, tags: ['saas', 'dashboard', 'priority'], createdDaysAgo: 21, notes: 'VP Product. Referred by Jonas Weber (Quanta Labs). Wants to replace slow Metabase dashboards with a custom React analytics app for ~40 internal users and 300 customer accounts. CTO Mark Liu is the technical decision maker; budget approved for Q1. Key requirement: hourly data refresh from Snowflake.' },
+  { key: 'northwind', closeIn: 7, name: 'Marcus Webb', company: 'Northwind Logistics', email: 'marcus.webb@northwind-logistics.com', phone: '+1 312 555 0178', website: 'https://northwind-logistics.com', source: 'linkedin', stage: 'negotiation', value: 32000, tags: ['logistics', 'retainer', 'existing-client'], createdDaysAgo: 40, notes: 'Head of Operations. I built their route-optimisation dashboard last spring. Negotiating a 40h/month maintenance retainer at $90/h. CFO Dana Ortiz is involved in pricing; their lawyer cares about IP ownership.' },
+  { key: 'bloom', closeIn: 35, name: 'Priya Patel', company: 'Bloom Wellness', email: 'priya@bloomwellness.co', website: 'https://bloomwellness.co', source: 'website', stage: 'qualified', value: 9500, tags: ['shopify', 'ecommerce', 'wellness'], createdDaysAgo: 14, notes: 'Founder. Shopify Plus store; wants subscription boxes and a quiz-based product recommender. Budget $8–10k, must launch before Valentine\'s Day.' },
+  { key: 'lumen', closeIn: 60, name: 'Daniel Okafor', company: 'Lumen Fintech', email: 'daniel@lumenfintech.com', website: 'https://lumenfintech.com', source: 'cold_outreach', stage: 'contacted', value: 24000, tags: ['fintech', 'security', 'react-native'], createdDaysAgo: 10, notes: 'CTO. Came from my cold-email template (security audit offer). Needs a pentest-ready auth refactor of their React Native app: biometric login, refresh-token rotation. Raising a Series A.' },
+  { key: 'fjord', closeIn: 21, name: 'Emma Larsen', company: 'Fjord Studio', email: 'emma@fjordstudio.dk', website: 'https://fjordstudio.dk', source: 'upwork', stage: 'lead', value: 6000, tags: ['agency', 'nextjs', 'migration'], createdDaysAgo: 3, notes: 'Brand agency in Copenhagen. Upwork inquiry: migrate 3 client sites from Webflow to Next.js. Fixed budget $6k may be tight for three sites.' },
+  { key: 'kite', closeIn: 75, name: 'Tom Becker', company: 'Kite Robotics', email: 'tom.becker@kiterobotics.de', source: 'linkedin', stage: 'lead', value: 15000, tags: ['iot', 'hardware', 'dashboard'], createdDaysAgo: 6, notes: 'Met at the Berlin IoT meetup. Fleet telemetry dashboard for warehouse robots. Busy until after CES.' },
+  { key: 'brightpath', closeIn: -3, name: 'Noah Fischer', company: 'Brightpath Education', email: 'noah.fischer@brightpath.edu', source: 'referral', stage: 'proposal', value: 11000, tags: ['edtech', 'lti', 'ferpa'], createdDaysAgo: 25, notes: 'Director of Learning Technology. Canvas LTI 1.3 integration for course analytics. Proposal needs board approval; FERPA compliance questions answered.' },
+  { key: 'copperline', closeIn: 30, name: 'Ava Thompson', company: 'Copperline Media', email: 'ava@copperline.fm', source: 'upwork', stage: 'qualified', value: 7200, tags: ['media', 'supabase', 'analytics'], createdDaysAgo: 9, notes: 'Runs a podcast network. Wants a listener analytics portal on top of their existing Supabase project. Estimated 75–85 hours.' },
+  { key: 'harbor', closeIn: 10, name: 'Ben Carter', company: 'Harbor Health', email: 'ben.carter@harborhealth.org', phone: '+1 617 555 0110', source: 'website', stage: 'negotiation', value: 21000, tags: ['healthcare', 'hipaa', 'forms'], createdDaysAgo: 30, notes: 'Product lead. HIPAA-compliant patient intake forms. Requires a BAA; I sent redlines (liability cap = fees paid, 30-day breach notification). They may start with a 2-week paid discovery.' },
+  { key: 'atlas', name: 'Lucia Romero', company: 'Atlas Legal', email: 'lucia.romero@atlaslegal.com', source: 'cold_outreach', stage: 'lost', value: 14000, tags: ['legal', 'document-automation'], createdDaysAgo: 50, lostReason: 'Chose to hire an in-house developer', lostFrom: 'proposal', notes: 'Operations manager. Document automation for contract templates. Lost to an in-house hire; open to overflow work in Q2.' },
   { key: 'greenleaf', name: 'Olivia Martin', company: 'Greenleaf Grocers', email: 'olivia@greenleafgrocers.com', phone: '+1 503 555 0199', source: 'referral', stage: 'won', value: 12000, tags: ['ecommerce', 'retail', 'stripe'], createdDaysAgo: 45, wonMonthsAgo: 0, notes: 'Owner of a 4-store grocery chain. Online ordering with delivery slots. Weekly demos on Thursdays.' },
   { key: 'tidewater', name: "Liam O'Brien", company: 'Tidewater Marine', email: 'liam.obrien@tidewatermarine.com', source: 'linkedin', stage: 'won', value: 13500, tags: ['maritime', 'maps', 'dashboard'], createdDaysAgo: 70, wonMonthsAgo: 1, notes: 'Operations director. Fleet portal with live vessel positions (AIS), maintenance logs and voyage timelines. Hourly rate $100 agreed.' },
   { key: 'sakura', name: 'Hiro Tanaka', company: 'Sakura Travel', email: 'hiro@sakuratravel.jp', source: 'fiverr', stage: 'won', value: 8500, tags: ['travel', 'widget'], createdDaysAgo: 110, wonMonthsAgo: 2, notes: 'Booking widget for tour packages. Delivered; interested in a phase 2 with multi-currency checkout.' },
@@ -84,7 +90,14 @@ const PROSPECTS: ProspectSpec[] = [
   { key: 'vela', name: 'Mia Rossi', company: 'Vela Coffee', email: 'mia@velacoffee.com', source: 'other', stage: 'won', value: 6400, tags: ['mobile', 'loyalty'], createdDaysAgo: 190, wonMonthsAgo: 5, notes: 'Loyalty program web app for a coffee roaster with 3 cafés.' },
   { key: 'pinecrest', name: 'Grace Kim', company: 'Pinecrest Dental', email: 'grace@pinecrestdental.com', source: 'website', stage: 'won', value: 4800, tags: ['healthcare', 'website'], createdDaysAgo: 185, wonMonthsAgo: 5, notes: 'Website with online appointment requests for a dental practice.' },
   { key: 'nimbus', name: 'Zara Ahmed', company: 'Nimbus Cloud', email: 'zara@nimbuscloud.io', source: 'linkedin', stage: 'won', value: 5500, tags: ['saas', 'audit'], createdDaysAgo: 35, wonMonthsAgo: 1, notes: 'Performance audit of their Next.js marketing site and docs.' },
+  { key: 'orbit', name: 'Ryan Walsh', company: 'Orbit Fitness', email: 'ryan@orbitfitness.app', source: 'upwork', stage: 'lost', value: 8800, tags: ['mobile', 'fitness'], createdDaysAgo: 75, lostFrom: 'proposal', lostReason: 'Went with a cheaper offshore agency', notes: 'Class booking app for 6 gyms. Liked the proposal but chose an agency at half the price.' },
+  { key: 'meridian', name: 'Sofia Alvarez', company: 'Meridian Realty', email: 'sofia@meridianrealty.com', source: 'linkedin', stage: 'lost', value: 12500, tags: ['real-estate', 'crm'], createdDaysAgo: 95, lostFrom: 'qualified', lostReason: 'Budget cut for this quarter', notes: 'Agent CRM with listing sync. Budget was frozen in Q4; revisit in spring.' },
+  // A web-form duplicate of Sarah Chen (Acme), to demonstrate duplicate detection and merging.
+  { key: 'acme-web', name: 'Sarah Chen', company: 'Acme Analytics Inc.', email: 'Sarah.Chen@acme-analytics.io', source: 'website', stage: 'lead', value: 0, tags: ['web-form'], createdDaysAgo: 22, notes: 'Website contact form: "Looking for help rebuilding our internal dashboards. Could you send a couple of case studies?"' },
 ];
+
+const HISTORY_STAGES: ProspectStage[] = ['lead', 'contacted', 'qualified', 'proposal', 'negotiation', 'won'];
+const cap = (st: string) => st.charAt(0).toUpperCase() + st.slice(1);
 
 type ActSpec = [prospect: string, type: ActivityType, daysAgo: number, hour: number, content: string];
 
@@ -285,6 +298,8 @@ const DOCS_SPEC: DocSpec[] = [
   { title: 'Meeting notes — Northwind retainer negotiation', kind: 'meeting', content: DOCS.NORTHWIND_MEETING, tags: ['northwind', 'retainer'], prospect: 'northwind', daysAgo: 6 },
   { title: 'Case study — Greenleaf Grocers online ordering', kind: 'case_study', content: DOCS.GREENLEAF_CASE_STUDY, tags: ['case-study', 'ecommerce'], prospect: 'greenleaf', project: 'greenleaf', daysAgo: 15 },
   { title: 'Cold email template — technical audit offer', kind: 'template', content: DOCS.COLD_EMAIL_TEMPLATE, tags: ['outreach', 'email'], daysAgo: 30 },
+  { title: 'Email template — proposal follow-up', kind: 'template', content: DOCS.PROPOSAL_FOLLOW_UP_TEMPLATE, tags: ['email', 'follow-up', 'sales'], daysAgo: 20 },
+  { title: 'Email template — kickoff welcome', kind: 'template', content: DOCS.KICKOFF_WELCOME_TEMPLATE, tags: ['email', 'onboarding'], daysAgo: 25 },
   { title: 'Client onboarding checklist', kind: 'note', content: DOCS.ONBOARDING_CHECKLIST, tags: ['process', 'onboarding'], daysAgo: 90 },
 ];
 
@@ -331,6 +346,20 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
     const pos = positions.get(s.stage) ?? 0;
     positions.set(s.stage, pos + 1);
     const lostDate = s.stage === 'lost' ? daysAgoIso(30) : null;
+    // Stage history (Round 4 analytics): lead → … → current stage, spread over the deal's life.
+    const target = s.stage === 'won' ? 'won' : s.stage === 'lost' ? (s.lostFrom ?? 'lead') : s.stage;
+    const path = HISTORY_STAGES.slice(0, HISTORY_STAGES.indexOf(target) + 1);
+    const startMs = Date.parse(createdAt);
+    const endMs = wonAt ? Date.parse(wonAt) : lostDate ? Date.parse(lostDate) - 86_400_000 : nowMs - (s.inStageDays ?? Math.max(1, Math.round(s.createdDaysAgo * 0.3))) * 86_400_000;
+    let stageChangedAt = createdAt;
+    const hops: [ProspectStage, ProspectStage][] = path.slice(1).map((to, i) => [path[i], to]);
+    if (s.stage === 'lost') hops.push([target, 'lost']);
+    hops.forEach(([from, to], i) => {
+      const at = to === 'lost' && lostDate ? lostDate : iso(startMs + ((endMs - startMs) * (i + 1)) / Math.max(1, path.length - 1));
+      stageChangedAt = at;
+      const reason = to === 'lost' && s.lostReason ? ` — reason: ${s.lostReason}` : '';
+      activities.push({ id: randomUUID(), userId, prospectId: id('prospect', s.key), type: 'stage_change', content: `Stage changed from ${cap(from)} to ${cap(to)}${reason}`, occurredAt: at, createdAt: at });
+    });
     const updatedAt = [createdAt, lastContact.get(s.key), wonAt, lostDate].filter((v): v is string => !!v).sort().pop()!;
     return {
       id: id('prospect', s.key),
@@ -350,6 +379,8 @@ export function buildDemoData(userId: string, tz: string, now: Date = new Date()
       lostReason: s.lostReason ?? null,
       position: pos,
       wonAt,
+      expectedCloseDate: s.closeIn === undefined ? null : date(s.closeIn),
+      stageChangedAt,
       createdAt,
       updatedAt,
     };

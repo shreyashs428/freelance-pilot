@@ -23,7 +23,7 @@ describe('Demo data (e2e)', () => {
     expect(projects.some((p: { status: string }) => p.status === 'completed')).toBe(true);
     expect(followUps.length).toBeGreaterThanOrEqual(8);
     expect(entries.length).toBeGreaterThanOrEqual(20);
-    expect(docs).toHaveLength(8);
+    expect(docs).toHaveLength(10);
     expect(dash.revenue.wonByMonth.filter((m: { value: number }) => m.value > 0).length).toBeGreaterThanOrEqual(5);
     expect(dash.followUps.overdue).toBeGreaterThan(0);
     expect(dash.tasks.overdue).toBeGreaterThan(0);

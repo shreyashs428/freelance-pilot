@@ -16,6 +16,7 @@ const ROUTES: [string, RegExp][] = [
   ['/calendar', /^calendar$/i],
   ['/prospects', /^prospects$/i],
   ['/prospects/p1', /maya chen/i],
+  ['/pipeline', /^pipeline insights$/i],
   ['/follow-ups', /follow-ups/i],
   ['/projects', /^projects$/i],
   ['/projects/pr1', /lattice dashboard v2/i],

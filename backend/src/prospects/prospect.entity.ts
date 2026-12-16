@@ -50,4 +50,12 @@ export class Prospect extends OwnedTimestampedRow {
   /** When the prospect last entered `won` (cleared when it leaves). Drives the revenue chart. */
   @Column({ type: 'varchar', length: 30, nullable: true })
   wonAt: string | null;
+
+  /** Round 4: when the deal is expected to close (`YYYY-MM-DD`), drives the revenue forecast. */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  expectedCloseDate: string | null;
+
+  /** Round 4: when the prospect entered its current stage (null on rows from before: falls back to createdAt). */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  stageChangedAt: string | null;
 }

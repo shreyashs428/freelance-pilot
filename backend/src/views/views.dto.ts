@@ -8,7 +8,7 @@ export type ViewScope = (typeof VIEW_SCOPES)[number];
 /** Filter keys each list understands (the frontend's URL query parameters). */
 export const VIEW_FILTER_KEYS: Record<ViewScope, readonly string[]> = {
   tasks: ['q', 'priority', 'projectId', 'prospectId', 'due', 'tag', 'recurring', 'view', 'done'],
-  prospects: ['q', 'source', 'view'],
+  prospects: ['q', 'source', 'view', 'stale'],
 };
 
 export const MAX_VIEWS_PER_SCOPE = 30;

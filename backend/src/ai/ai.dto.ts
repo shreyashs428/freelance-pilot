@@ -46,6 +46,11 @@ export class DraftEmailDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) notes?: string;
 }
 
+export class ProposalDto {
+  @ApiProperty() @IsUUID() prospectId: string;
+  @ApiPropertyOptional({ description: 'What the proposal should cover or emphasise.' }) @IsOptional() @IsString() @MaxLength(4000) brief?: string;
+}
+
 export class RagSearchDto {
   @ApiProperty() @IsString() @Length(1, 1000) query: string;
   @ApiPropertyOptional({ minimum: 1, maximum: 20 }) @IsOptional() @IsInt() @Min(1) @Max(20) k?: number;

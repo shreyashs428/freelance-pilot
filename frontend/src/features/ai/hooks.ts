@@ -60,6 +60,13 @@ export function useDraftEmail() {
   })
 }
 
+export function useGenerateProposal() {
+  return useMutation({
+    mutationFn: (body: { prospectId: ID; brief?: string }) => api.ai.proposal(body),
+    onError: (e) => toastError(e, 'Couldn’t write the proposal'),
+  })
+}
+
 export function useBreakdownTask() {
   const qc = useQueryClient()
   return useMutation({

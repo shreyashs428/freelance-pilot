@@ -13,6 +13,7 @@ export const NEXT_ACTION_KINDS = [
   'send_draft_invoice',
   'bill_unbilled_time',
   'revive_cold_deal',
+  'update_close_date',
   'project_deadline',
 ] as const;
 export type NextActionKind = (typeof NEXT_ACTION_KINDS)[number];
@@ -47,7 +48,7 @@ export interface NextActionInput {
   invoices: { id: string; number: string; status: string; clientName: string; amountDue: number; total: number; daysOverdue: number; createdAt: string }[];
   followUps: { id: string; prospectId: string; prospectName: string; title: string; dueAt: string }[];
   tasks: { id: string; title: string; status: string; priority: string; dueDate: string | null; projectName: string | null }[];
-  prospects: { id: string; name: string; company: string | null; stage: string; value: number; lastContactedAt: string | null; createdAt: string; updatedAt: string; hasPendingFollowUp: boolean }[];
+  prospects: { id: string; name: string; company: string | null; stage: string; value: number; lastContactedAt: string | null; createdAt: string; updatedAt: string; hasPendingFollowUp: boolean; expectedCloseDate?: string | null }[];
   unbilled: { projectId: string | null; projectName: string | null; prospectName: string | null; minutes: number; amount: number; oldestStartedAt: string }[];
   runningTimer: { id: string; description: string | null; startedAt: string; taskTitle: string | null; projectName: string | null } | null;
   projects: { id: string; name: string; status: string; dueDate: string | null; openTaskCount: number }[];
@@ -214,6 +215,24 @@ export function computeNextActions(input: NextActionInput, limit = 8): NextActio
       entity: { type: 'prospect', id: p.id, name: p.name },
       href: `/prospects/${p.id}`,
       prompt: `Draft a short follow-up email to re-engage ${p.name} — we haven't talked in ${silent} days.`,
+    });
+  }
+
+  // Round 4: open deals whose expected close date has passed (the forecast is wrong until it's fixed).
+  for (const p of input.prospects) {
+    if (!p.expectedCloseDate || p.stage === 'won' || p.stage === 'lost') continue;
+    const late = dateDiff(p.expectedCloseDate, input.today);
+    if (late <= 0) continue;
+    const label = p.company ? `${p.name} (${p.company})` : p.name;
+    out.push({
+      id: `update_close_date:${p.id}`,
+      kind: 'update_close_date',
+      score: clamp(45 + Math.min(20, p.value / 800) + Math.min(15, late) + (p.stage === 'negotiation' ? 5 : 0), 0, 82),
+      title: `Update the close date for ${label}`,
+      reason: `Expected to close ${plural(late, 'day')} ago and still in ${p.stage}; your forecast counts it this month.`,
+      entity: { type: 'prospect', id: p.id, name: p.name },
+      href: `/prospects/${p.id}`,
+      prompt: `${p.name}'s deal was expected to close ${late} days ago and is still in ${p.stage}. Help me decide whether to follow up, move the close date or mark it lost.`,
     });
   }
 

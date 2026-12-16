@@ -9,6 +9,11 @@ export const qk = {
   task: (id: ID) => ['task', id] as const,
   prospects: (f: ProspectFilters = {}) => ['prospects', f] as const,
   prospect: (id: ID) => ['prospect', id] as const,
+  // Under the `prospects` scope so every prospect change refreshes them.
+  pipelineAnalytics: (months: number) => ['prospects', 'analytics', months] as const,
+  duplicates: ['prospects', 'duplicates'] as const,
+  // Under `knowledge`: templates are knowledge docs of kind "template".
+  templates: ['knowledge', 'templates'] as const,
   followUps: (f: { status?: FollowUpStatusFilter; prospectId?: ID } = {}) => ['follow-ups', f] as const,
   projects: (f: { status?: ProjectStatus } = {}) => ['projects', f] as const,
   project: (id: ID) => ['project', id] as const,

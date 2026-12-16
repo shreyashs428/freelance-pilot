@@ -1,4 +1,4 @@
-import { ArrowLeft, Building2, CalendarPlus, FileText, FolderKanban, Globe, Mail, MoreHorizontal, Pencil, Phone, Plus, ReceiptText, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, Building2, CalendarPlus, Copy, FileSignature, FileText, FolderKanban, GitMerge, Globe, Mail, MoreHorizontal, Pencil, Phone, Plus, ReceiptText, Sparkles, Trash2 } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -22,8 +22,11 @@ import { FOLLOW_UP_CHANNELS, type FollowUpChannel, type ProspectDetail, type Pro
 import { CheckCircle } from '@/components/ui'
 import { ActivityComposer, ActivityTimeline } from './activity-timeline'
 import { AiProspectPanel } from './ai-prospect-panel'
-import { useCreateFollowUp, useDeleteProspect, useMoveProspectStage, useProspect, useUpdateProspect } from './hooks'
-import { ScoreRing, StagePill } from './prospect-badges'
+import { useCreateFollowUp, useDeleteProspect, useDuplicateProspects, useMoveProspectStage, useProspect, useUpdateProspect } from './hooks'
+import { DuplicatesDialog } from './merge-dialog'
+import { CloseDate, ScoreRing, StaleBadge, StagePill } from './prospect-badges'
+import { ProposalDialog } from './proposal-dialog'
+import { TemplateDialog } from '@/features/templates/template-dialog'
 import { ProspectFormDialog } from './prospect-form-dialog'
 import { StageStepper } from './stage-stepper'
 
@@ -161,6 +164,11 @@ export default function ProspectDetailPage() {
   const docs = useKnowledge(id ? { prospectId: id } : {})
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [proposalOpen, setProposalOpen] = useState(false)
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const dups = useDuplicateProspects(!!id)
+  const dupOf = (dups.data ?? []).find((g) => g.prospects.some((x) => x.id === id))?.prospects.filter((x) => x.id !== id) ?? []
 
   if (prospect.isLoading)
     return (
@@ -245,16 +253,44 @@ export default function ProspectDetailPage() {
                       <dt className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Weighted</dt>
                       <dd className="text-lg font-semibold tabular text-fg-muted">{formatCurrency(weighted, currency)}</dd>
                     </div>
+                    {p.stage !== 'won' && p.stage !== 'lost' && (
+                      <div>
+                        <dt className="text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Expected close</dt>
+                        <dd className="pt-1">
+                          {p.expectedCloseDate ? (
+                            <CloseDate date={p.expectedCloseDate} className="text-[13px]" />
+                          ) : (
+                            <button type="button" onClick={() => setEditOpen(true)} className="text-[13px] text-accent hover:underline">
+                              Set a date
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
+                  <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-fg-subtle">
+                    <span>
+                      {p.daysInStage} day{p.daysInStage === 1 ? '' : 's'} in this stage
+                    </span>
+                    <StaleBadge stale={p.stale} />
+                  </p>
                 </div>
                 <div className="flex items-center gap-3 sm:flex-col sm:items-end">
                   <ScoreRing score={p.score} size={64} />
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1 sm:justify-end">
                     {ai && (
                       <Button size="sm" variant="subtle" leftIcon={<Sparkles />} onClick={askCopilot}>
                         Ask Copilot
                       </Button>
                     )}
+                    {ai && p.stage !== 'won' && p.stage !== 'lost' && (
+                      <Button size="sm" variant="secondary" leftIcon={<FileSignature />} onClick={() => setProposalOpen(true)}>
+                        Write proposal
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" leftIcon={<Copy />} onClick={() => setTemplatesOpen(true)}>
+                      Templates
+                    </Button>
                     <DropdownMenu
                       label="Prospect actions"
                       items={[
@@ -263,6 +299,7 @@ export default function ProspectDetailPage() {
                         { label: 'New project', icon: <FolderKanban />, onSelect: () => openCreate('project', { prospectId: p.id }) },
                         { label: 'Add document', icon: <FileText />, onSelect: () => openCreate('doc', { prospectId: p.id }) },
                         { label: 'Create invoice', icon: <ReceiptText />, onSelect: () => openCreate('invoice', { prospectId: p.id }) },
+                        ...(dupOf.length ? [{ label: 'Merge duplicate…', icon: <GitMerge />, onSelect: () => setMergeOpen(true) }] : []),
                         { type: 'separator' },
                         { label: 'Delete prospect', icon: <Trash2 />, danger: true, onSelect: () => setConfirmDelete(true) },
                       ]}
@@ -275,6 +312,16 @@ export default function ProspectDetailPage() {
                   </div>
                 </div>
               </div>
+              {dupOf.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[13px]" role="status">
+                  <span className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
+                    <Copy className="size-4" /> Possible duplicate of {dupOf.map((d) => `${d.name}${d.company ? ` (${d.company})` : ''}`).join(', ')}
+                  </span>
+                  <Button size="xs" variant="secondary" leftIcon={<GitMerge />} onClick={() => setMergeOpen(true)}>
+                    Review &amp; merge
+                  </Button>
+                </div>
+              )}
               <StageStepper stage={p.stage} onChange={onStage} disabled={move.isPending} />
               {p.stage === 'lost' && p.lostReason && <p className="text-[13px] text-fg-muted">Lost reason: {p.lostReason}</p>}
             </CardBody>
@@ -437,6 +484,9 @@ export default function ProspectDetailPage() {
       </Stagger>
 
       <ProspectFormDialog open={editOpen} onClose={() => setEditOpen(false)} prospect={p} />
+      <TemplateDialog open={templatesOpen} onClose={() => setTemplatesOpen(false)} prospect={p} />
+      {ai && <ProposalDialog open={proposalOpen} onClose={() => setProposalOpen(false)} prospect={p} />}
+      <DuplicatesDialog open={mergeOpen} onClose={() => setMergeOpen(false)} focusId={p.id} />
       <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}

@@ -15,6 +15,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { DatabaseModule } from './database/database.module';
 import { FollowUpsModule } from './follow-ups/follow-ups.module';
 import { HealthModule } from './health/health.module';
+import { ImportExportModule } from './import-export/import-export.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -24,6 +25,7 @@ import { SearchModule } from './search/search.module';
 import { TasksModule } from './tasks/tasks.module';
 import { TimeEntriesModule } from './time-entries/time-entries.module';
 import { UsersModule } from './users/users.module';
+import { TemplatesModule } from './templates/templates.module';
 import { ViewsModule } from './views/views.module';
 
 @Module({
@@ -55,6 +57,8 @@ import { ViewsModule } from './views/views.module';
     CalendarModule,
     NotificationsModule,
     ViewsModule,
+    ImportExportModule,
+    TemplatesModule,
     SearchModule,
     KnowledgeModule,
     AiModule,

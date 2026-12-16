@@ -443,3 +443,82 @@ SavedView { id, scope: 'tasks'|'prospects', name: string /* 1-60, unique per sco
 ### Frontend behaviour
 - `?task=<id>` on any page opens the task drawer (used by notifications, calendar items and shared links).
 - Deletes of tasks, follow-ups and time entries are undoable: the rows hide at once, the API call runs after a 5 s Undo toast (flushed with `keepalive` on page exit).
+
+## CRM and pipeline intelligence (Round 4)
+
+### Entities
+```ts
+// Prospect gains:
+Prospect {
+  ...,
+  expectedCloseDate: 'YYYY-MM-DD'|null,   // input on create/update (null clears it)
+  stageChangedAt: ISO|null,               // set whenever the stage changes (board, PATCH, merge)
+  daysInStage: number,                    // computed, user's timezone
+  stale: StaleInfo|null                   // computed, open deals only
+}
+StaleInfo { reason: 'close_date_passed'|'no_contact'|'stuck_in_stage', days: number, label: string }
+// Precedence: close date before today → no contact for longer than the stage allows (lead 14, contacted 10,
+// qualified 14, proposal 10, negotiation 7 days) with no future follow-up → same stage for > 30 days (lead 45).
+
+PipelineAnalytics {
+  generatedAt: ISO, months: number /* cohort window, 1-36, default 6 */, from: 'YYYY-MM-DD', today: 'YYYY-MM-DD',
+  summary: { openDeals, pipelineValue, weightedValue, won, lost, winRate: number|null /* percent 0-100 */, wonValue,
+             avgDealSize: number|null, avgCycleDays: number|null, staleCount, staleValue, weightedNext90Days },
+  funnel: { stage, reached, value, current, conversion: number|null /* percent of the previous step; null for lead */ }[],
+  velocity: { stage, avgDays: number|null, medianDays: number|null, samples, openDeals, openAvgDays: number|null }[],
+  bySource: { source, deals, open, won, lost, winRate: number|null /* percent */, wonValue, pipelineValue, avgDealSize: number|null }[],
+  forecast: { months: { month: 'YYYY-MM', won, weighted, bestCase, deals, overdueDeals }[] /* current + 5 */,
+              unscheduled: { deals, value, weighted } /* open deals without a close date */ },
+  lostReasons: { reason, count, value }[],
+  staleDeals: (StaleInfo & { id, name, company, stage, value, probability })[]
+}
+// Cohort = deals created in the window. Stage history comes from stage-change activities
+// ("Stage changed from X to Y"); a deal "reached" every stage up to its furthest one.
+
+DuplicateGroup { reason: 'same_email'|'same_phone'|'same_name_company'|'same_name', label: string, prospects: Prospect[] /* oldest first */ }
+// MERGE_FIELDS: name, company, email, phone, website, source, stage, value, probability, expectedCloseDate, lostReason
+
+ImportPreview {
+  entity: 'prospects'|'tasks', headers: string[], mapping: Record<fieldKey, header>, suggestedMapping: Record<fieldKey, header>,
+  fields: { key, label, required }[], totalRows: number, counts: { new, duplicate, invalid },
+  rows: { row: number /* 1-based data row */, status: 'new'|'duplicate'|'invalid', data: object, errors: string[], warnings: string[],
+          duplicateOf: { id: string|null /* null = an earlier row of this file */, label, row: number|null }|null }[]   // first 200
+}
+ImportResult { entity, created, updated, skipped, invalid, errors: { row, message }[] }
+
+TemplateList { variables: { name, description, example }[], templates: { id, title, tags, variables: string[], updatedAt }[] }
+RenderedTemplate { templateId|null, title|null, prospectId|null, subject: string|null /* from a first "Subject:" line */, body,
+                   variables: { name, value: string|null, missing: boolean }[], missing: string[] /* no value: shown as "[name]" */, unknown: string[] /* left as is */ }
+// Syntax: {{prospect.firstName}}, {{prospect.company | "your team"}} (fallback). Variables: prospect.name, firstName, lastName,
+// company, email, phone, website, stage, value (formatted), expectedCloseDate (long date); me.name, me.firstName, me.email,
+// me.businessName; today.
+
+GeneratedProposal {
+  title, summary, markdown, sections: { heading, body }[] /* ≤ 8 */,
+  pricing: { items: { label, amount, note? }[] /* ≤ 12 */, total: number /* computed by the AI service, not the model */, currency },
+  timelineWeeks: number|null, assumptions: string[], nextStep: string|null,
+  sources: { ref: number, title, source, date|null }[], warnings: string[]
+}
+```
+
+### Routes
+- `GET /api/prospects?stale=true` → only open deals that are going cold. Saved views (scope `prospects`) accept the `stale` key.
+- `GET /api/prospects/analytics?months=6` → `PipelineAnalytics` (`months` 1-36).
+- `GET /api/prospects/duplicates` → `DuplicateGroup[]` (exact email, phone with ≥ 7 digits, same normalised name + company, or same name when one of them has no company).
+- `POST /api/prospects/:id/merge` `{ sourceId, fields?: Partial<Record<MergeField, 'target'|'source'>> }` → the merged `ProspectDetail`. One transaction: fields use the chosen side, else the target unless it is empty; tags and notes are combined; activities, follow-ups, tasks, projects, knowledge documents and invoices move to the target; a note records the merge; the source is deleted (and removed from the RAG index). `400` for merging into itself or an unknown field, `404` for ids that aren't the user's.
+- `GET /api/export/:entity` (`prospects`|`tasks`) → `text/csv` with a UTF-8 BOM and `Content-Disposition: attachment; filename="<entity>-<date>.csv"`. Cells that start with `= + - @` are prefixed with `'` (CSV injection).
+- `POST /api/import/:entity/preview` `{ csv, mapping? }` → `ImportPreview`. CSV is sent as JSON text (`,` `;` or tab separated, quoted fields, ≤ 950,000 chars, ≤ 2,000 rows); headers are matched by synonyms when `mapping` is omitted.
+- `POST /api/import/:entity` `{ csv, mapping?, duplicates?: 'skip'|'update'|'create' }` → `ImportResult`. All valid rows in one transaction; invalid rows are skipped and reported. Duplicates: prospects by email or name + company; tasks by title + due date; repeats of an earlier row in the same file count as duplicates too. Task `project`/`prospect` columns are matched by name.
+- `GET /api/templates` → `TemplateList` (knowledge documents of kind `template`).
+- `POST /api/templates/render` `{ templateId? | content?, prospectId? }` → `RenderedTemplate` (`400` when neither `templateId` nor `content`).
+- `POST /api/ai/proposals` `{ prospectId, brief? (≤ 4000) }` → `GeneratedProposal`, proxied to the AI service `POST /v1/proposals/generate` (`503` when AI is off).
+- `GET /api/dashboard/next-actions` adds kind `update_close_date` (open deal whose expected close date has passed).
+
+### AI service
+- `POST /v1/proposals/generate` `{ userToken, prospectId, brief?, user? }` → `GeneratedProposal`. Retrieval plan (local, no extra LLM call): the prospect's own history, past proposals, the rate card and case studies matching the prospect's tags; passages are fenced and numbered, citations to unknown numbers are removed. Warnings when the total differs from the deal value by more than 25%, when an hourly rate differs from the rate card by more than 20%, when nothing is priced, or when no past proposal or rate card was found.
+- New agent tools — read: `get_pipeline_analytics { months? }`, `find_duplicate_prospects`, `list_templates`, `render_template { templateId, prospectId? }`; llm: `generate_proposal { prospectId, brief? }`; confirm: `merge_prospects { targetId, sourceId, fields? }` (shows a confirmation card naming both records before anything changes). `list_prospects` gains `stale`; `create_prospect`/`update_prospect` accept `expectedCloseDate`; compact prospect results include `expectedCloseDate`, `daysInStage` and the stale label.
+- Evals: 59 scenarios (8 new for pipeline, proposals, templates and merges).
+
+### Frontend behaviour
+- `/pipeline` (`G L`): window tabs 3/6/12 months (`?months=`), KPIs, funnel, stage velocity, forecast chart, sources, lost reasons, going-cold list.
+- Prospects page: "Going cold" filter (`?stale=true`), duplicates banner with a merge dialog, Import/Export menu (also on Tasks). Prospect page: expected close date, days in stage, stale badge, Templates dialog, "Write proposal" (AI only) and "Merge duplicate…".

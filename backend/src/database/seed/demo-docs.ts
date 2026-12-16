@@ -3,7 +3,7 @@
 export const PROPOSAL_TEMPLATE = `# Proposal template — fixed-price web application
 
 ## 1. Summary
-Hi {{client_first_name}},
+Hi {{prospect.firstName}},
 
 Thanks for walking me through {{project_name}}. This proposal summarises what I heard, how I would approach it, and what it costs. My goal is a predictable project: a fixed price per milestone, a demo every week, and no surprises on the invoice.
 
@@ -236,13 +236,13 @@ Use for founders/CTOs at seed–Series B startups. Keep it under 120 words, one 
 
 ---
 
-**Subject:** {{company}}'s {{specific area}} — 3 quick wins
+**Subject:** {{prospect.company}}'s {{specific area}} — 3 quick wins
 
-Hi {{first_name}},
+Hi {{prospect.firstName}},
 
 I noticed {{specific observation: e.g. "your app's login screen takes ~4s to become interactive on mobile"}}. I help {{type of company}} teams fix exactly this kind of issue — most recently for {{reference client}}, where we cut {{metric}} by {{result}}.
 
-I put together three concrete suggestions for {{company}} (about 10 minutes to read, no strings attached). Would it be useful if I sent them over?
+I put together three concrete suggestions for {{prospect.company}} (about 10 minutes to read, no strings attached). Would it be useful if I sent them over?
 
 Best,
 Alex
@@ -251,7 +251,7 @@ Independent full-stack developer · React, Node.js, security reviews
 ---
 
 ## Follow-up 1 (3 business days later)
-Hi {{first_name}}, bumping this in case it got buried — happy to send the three suggestions, or to step back if the timing is wrong.
+Hi {{prospect.firstName}}, bumping this in case it got buried — happy to send the three suggestions, or to step back if the timing is wrong.
 
 ## Follow-up 2 (7 business days later)
 Last note from me: here is the first suggestion, no reply needed: {{one genuinely useful tip}}. If you'd like the other two, just reply "yes".
@@ -305,3 +305,46 @@ Run this for every new client, ideally within 48 hours of the signed contract.
 - [ ] Confirm the deposit has cleared
 - [ ] Ask what is going well and what to change
 `;
+
+export const PROPOSAL_FOLLOW_UP_TEMPLATE = `Subject: Quick follow-up on the {{prospect.company | "project"}} proposal
+
+Hi {{prospect.firstName | "there"}},
+
+I wanted to check in on the proposal I sent over. I know these decisions take a few people's time, so here is a short recap in case it helps the internal conversation:
+
+- Scope: the milestones we discussed, each with a fixed price and a demo at the end
+- Investment: {{prospect.value | "as quoted in the proposal"}}, invoiced per milestone
+- Timeline: we can start within two weeks of signing; I am holding a slot for you until {{prospect.expectedCloseDate | "the end of the month"}}
+
+If anything in the scope or the payment schedule doesn't fit how {{prospect.company | "your team"}} works, tell me and I will adjust it. Happy to jump on a 15-minute call with anyone who still has questions, including procurement or legal.
+
+Thanks again for considering me for this.
+
+Best,
+{{me.firstName}}
+{{me.businessName}}
+
+---
+Notes for myself: send 3-5 business days after the proposal. If there is no reply after the second follow-up, move the deal to "Stale" review in the pipeline insights, don't chase a third time in the same month. Always mention one concrete next step. Keep it under 150 words in the email body, never attach the proposal again unless asked. Reply rate on this template has been roughly 40% over the last year, mostly within two days. Clients who reply usually ask about payment terms or start dates, so have both ready.`;
+
+export const KICKOFF_WELCOME_TEMPLATE = `Subject: Welcome aboard, {{prospect.firstName | "team"}}: next steps for kickoff
+
+Hi {{prospect.firstName | "there"}},
+
+Thank you for choosing {{me.businessName | "me"}} for this project. I'm looking forward to working with {{prospect.company | "your team"}}.
+
+Here is how the first two weeks will look:
+
+1. Kickoff call (60 minutes): goals, users, constraints and how we'll make decisions. I'll send two time options today.
+2. Access: please invite me to your repository, staging environment and any design files. I never keep client data on personal devices and use hardware-key MFA everywhere.
+3. Communication: a shared Slack channel (or email if you prefer), a written update every Friday, and a live demo every week on the same day and time.
+4. Invoicing: the deposit invoice comes from my invoicing system with payment instructions; work starts once it is paid. My rate for changes outside the agreed scope is {{me.hourlyRate | "per the rate card"}} per hour, always agreed in writing first.
+
+If anything about your internal process (security reviews, procurement, holidays) could affect the timeline, tell me now and I'll plan around it.
+
+Talk soon,
+{{me.name}}
+{{me.email}}
+
+---
+Notes for myself: send on the day the deal is marked won. Create the project, the kickoff task and the deposit invoice the same day. Use the client onboarding checklist for the full list of setup steps (repository access, environments, analytics, error tracking, backups). Ask for one named decision maker and one technical contact.`;

@@ -42,6 +42,7 @@ def test_health_needs_no_internal_key() -> None:
     ("/v1/briefing", {"userToken": "t"}),
     ("/v1/tasks/breakdown", {"userToken": "t", "taskId": "x", "create": False}),
     ("/v1/draft-email", {"userToken": "t", "prospectId": "p", "purpose": "intro"}),
+    ("/v1/proposals/generate", {"userToken": "t", "prospectId": "p"}),
 ])
 def test_v1_routes_return_503_when_ai_disabled(path: str, body: dict) -> None:
     res = client().post(path, json=body, headers={"X-Internal-Key": "secret-key"})

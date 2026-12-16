@@ -203,34 +203,37 @@ export class TasksService {
   }
 
   async create(user: User, dto: CreateTaskDto): Promise<TaskView> {
-    return this.db.write(async (m) => {
-      await this.checkLinks(m, user.id, dto);
-      if (dto.parentId) await this.checkParent(m, user.id, dto.parentId);
-      const status = dto.status ?? 'todo';
-      const now = new Date().toISOString();
-      const recurrence = this.ruleFor(dto.recurrence, dto.dueDate ?? null, dto.parentId ?? null);
-      const task = m.create(Task, {
-        userId: user.id,
-        title: dto.title.trim(),
-        description: cleanText(dto.description),
-        status,
-        priority: dto.priority ?? 'medium',
-        dueDate: dto.dueDate ?? null,
-        estimateMinutes: dto.estimateMinutes ?? null,
-        projectId: dto.projectId ?? null,
-        prospectId: dto.prospectId ?? null,
-        parentId: dto.parentId ?? null,
-        tags: normalizeTags(dto.tags),
-        position: await this.nextPosition(m, user.id, status, dto.parentId ?? null),
-        completedAt: status === 'done' ? now : null,
-        recurrence,
-        nextOccurrenceId: null,
-        createdAt: now,
-        updatedAt: now,
-      });
-      await m.save(task);
-      return this.presentOne(user.id, task, m);
+    return this.db.write(async (m) => this.presentOne(user.id, await this.createIn(m, user, dto), m));
+  }
+
+  /** Inserts a task inside an open transaction (also used by CSV import). */
+  async createIn(m: EntityManager, user: User, dto: CreateTaskDto): Promise<Task> {
+    await this.checkLinks(m, user.id, dto);
+    if (dto.parentId) await this.checkParent(m, user.id, dto.parentId);
+    const status = dto.status ?? 'todo';
+    const now = new Date().toISOString();
+    const recurrence = this.ruleFor(dto.recurrence, dto.dueDate ?? null, dto.parentId ?? null);
+    const task = m.create(Task, {
+      userId: user.id,
+      title: dto.title.trim(),
+      description: cleanText(dto.description),
+      status,
+      priority: dto.priority ?? 'medium',
+      dueDate: dto.dueDate ?? null,
+      estimateMinutes: dto.estimateMinutes ?? null,
+      projectId: dto.projectId ?? null,
+      prospectId: dto.prospectId ?? null,
+      parentId: dto.parentId ?? null,
+      tags: normalizeTags(dto.tags),
+      position: await this.nextPosition(m, user.id, status, dto.parentId ?? null),
+      completedAt: status === 'done' ? now : null,
+      recurrence,
+      nextOccurrenceId: null,
+      createdAt: now,
+      updatedAt: now,
     });
+    await m.save(task);
+    return task;
   }
 
   /** Validates and normalises a repeat rule (null/undefined → no rule). */
@@ -253,7 +256,7 @@ export class TasksService {
   }
 
   /** Applies a validated patch to a loaded task (inside the caller's transaction) and saves it. */
-  private async applyPatch(m: EntityManager, user: User, task: Task, dto: UpdateTaskDto & { addTags?: string[] }): Promise<{ spawned: Task | null }> {
+  async applyPatch(m: EntityManager, user: User, task: Task, dto: UpdateTaskDto & { addTags?: string[] }): Promise<{ spawned: Task | null }> {
     if (dto.title !== undefined) task.title = dto.title.trim();
     if (dto.description !== undefined) task.description = cleanText(dto.description);
     if (dto.priority !== undefined) task.priority = dto.priority;

@@ -20,6 +20,7 @@ from .backend_client import BackendClient
 from .config import Settings, get_settings
 from .errors import BackendError, SessionExpiredError, api_error
 from .features import AIFailedError, daily_briefing, draft_email, prospect_insights, task_breakdown
+from .proposals import generate_proposal
 from .providers import build_providers
 from .providers.base import Provider
 from .rag.service import RagContext, RagService
@@ -98,6 +99,13 @@ class DraftEmailIn(_Model):
     prospectId: str = Field(min_length=1)
     purpose: Literal["follow_up", "proposal", "intro", "thank_you", "custom"] = "follow_up"
     notes: str | None = None
+    user: UserIn | None = None
+
+
+class ProposalIn(_Model):
+    userToken: str = Field(min_length=1)
+    prospectId: str = Field(min_length=1)
+    brief: str | None = Field(default=None, max_length=4000)
     user: UserIn | None = None
 
 
@@ -410,6 +418,18 @@ def create_app(settings: Settings | None = None, provider_factory: ProviderFacto
             tz = get_zone(user.timezone)
             rag_ctx = _rag_context(request, backend, tz, now_in(tz), providers=None, boost={body.prospectId})
             return await draft_email(_providers(request), backend, body.prospectId, body.purpose, body.notes, user, rag=rag_ctx)
+
+        return await _run_feature(go())
+
+    @app.post("/v1/proposals/generate", dependencies=guarded)
+    async def proposal(body: ProposalIn, request: Request) -> dict[str, Any]:
+        backend = _backend(request, body.userToken)
+
+        async def go() -> dict[str, Any]:
+            user = await _resolve_user(backend, body.user)
+            tz = get_zone(user.timezone)
+            rag_ctx = _rag_context(request, backend, tz, now_in(tz), providers=None, boost={body.prospectId})
+            return await generate_proposal(_providers(request), backend, body.prospectId, body.brief, user, rag=rag_ctx)
 
         return await _run_feature(go())
 

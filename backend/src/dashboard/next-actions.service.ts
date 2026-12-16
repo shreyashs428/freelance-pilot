@@ -69,6 +69,7 @@ export class NextActionsService {
           createdAt: p.createdAt,
           updatedAt: p.updatedAt,
           hasPendingFollowUp: pendingFollowUp.has(p.id),
+          expectedCloseDate: p.expectedCloseDate,
         })),
         unbilled: unbilled.groups.map((g) => ({ projectId: g.projectId, projectName: g.projectName, prospectName: g.prospectName, minutes: g.minutes, amount: g.amount, oldestStartedAt: g.oldestStartedAt })),
         runningTimer,

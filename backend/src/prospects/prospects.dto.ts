@@ -4,6 +4,8 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
+  IsObject,
   IsEmail,
   IsIn,
   IsInt,
@@ -17,6 +19,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  registerDecorator,
 } from 'class-validator';
 import {
   ACTIVITY_TYPES,
@@ -26,7 +29,8 @@ import {
   type ProspectSource,
   type ProspectStage,
 } from '../common/enums';
-import { IsOptionalNotNull, IsTags, Trim } from '../common/validation/validators';
+import { IsDateOnly, IsOptionalNotNull, IsTags, ToBoolean, Trim } from '../common/validation/validators';
+import { MERGE_FIELDS, type MergeChoice, type MergeField } from './merge';
 import { Transform } from 'class-transformer';
 
 const emptyToNull = Transform(({ value }) => (typeof value === 'string' && !value.trim() ? null : typeof value === 'string' ? value.trim() : value));
@@ -44,6 +48,7 @@ export class CreateProspectDto {
   @ApiPropertyOptional({ type: [String] }) @IsTags() tags?: string[];
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(20000) notes?: string | null;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(1000) lostReason?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'YYYY-MM-DD' }) @IsOptional() @emptyToNull @IsDateOnly() expectedCloseDate?: string | null;
 }
 
 export class UpdateProspectDto extends PartialType(CreateProspectDto, { skipNullProperties: false }) {}
@@ -52,6 +57,35 @@ export class ProspectQueryDto {
   @IsOptional() @IsIn(PROSPECT_STAGES) stage?: ProspectStage;
   @IsOptional() @IsIn(PROSPECT_SOURCES) source?: ProspectSource;
   @IsOptional() @IsString() @MaxLength(200) q?: string;
+  /** Round 4: only open deals flagged as stale. */
+  @IsOptional() @ToBoolean() @IsBoolean() stale?: boolean;
+}
+
+export class AnalyticsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(36) months?: number;
+}
+
+export class MergeProspectDto {
+  @ApiProperty({ description: 'The prospect merged INTO this one (deleted afterwards).' }) @IsUUID() sourceId: string;
+  @ApiPropertyOptional({ description: `Per-field choice: 'target' | 'source'. Fields: ${MERGE_FIELDS.join(', ')}` })
+  @IsOptional()
+  @IsObject()
+  @IsMergeChoices()
+  fields?: Partial<Record<MergeField, MergeChoice>>;
+}
+
+function IsMergeChoices(): PropertyDecorator {
+  return (target: object, propertyName: string | symbol) =>
+    registerDecorator({
+      name: 'isMergeChoices',
+      target: target.constructor,
+      propertyName: String(propertyName),
+      options: { message: `fields keys must be among ${MERGE_FIELDS.join(', ')} with values 'target' or 'source'` },
+      validator: {
+        validate: (v: unknown) =>
+          !!v && typeof v === 'object' && Object.entries(v).every(([k, c]) => (MERGE_FIELDS as readonly string[]).includes(k) && (c === 'target' || c === 'source')),
+      },
+    });
 }
 
 export class ReorderProspectItemDto {

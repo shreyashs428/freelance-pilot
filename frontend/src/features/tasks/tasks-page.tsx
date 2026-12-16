@@ -2,6 +2,7 @@ import { Columns3, List, Plus } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Page, PageHeader } from '@/components/page'
+import { ImportExportMenu } from '@/features/import-export/import-export-menu'
 import { Button, Switch, Tabs } from '@/components/ui'
 import { useDebounce } from '@/hooks/use-debounce'
 import { useUiStore } from '@/stores/ui'
@@ -67,6 +68,7 @@ export default function TasksPage() {
                 { value: 'list', label: 'List', icon: <List /> },
               ]}
             />
+            <ImportExportMenu entity="tasks" />
             <Button variant="primary" leftIcon={<Plus />} onClick={() => openCreate('task')}>
               New task
             </Button>

@@ -12,7 +12,7 @@ describe('demo data', () => {
     expect(d.projects.length).toBe(4);
     expect(d.tasks.length).toBeGreaterThanOrEqual(35);
     expect(d.timeEntries.length).toBeGreaterThanOrEqual(20);
-    expect(d.docs.length).toBe(8);
+    expect(d.docs.length).toBe(10);
     const all = [...d.prospects, ...d.activities, ...d.followUps, ...d.projects, ...d.tasks, ...d.timeEntries, ...d.docs] as { userId: string }[];
     expect(all.every((r) => r.userId === 'user-1')).toBe(true);
   });

@@ -8,6 +8,8 @@ import { patchListItems, removeListItems, rollback, snapshot, toastError } from 
 import { invalidateScopes } from '@/lib/query-client'
 import { qk, SCOPES } from '@/lib/query-keys'
 import type {
+  MergeChoice,
+  MergeField,
   ActivityInput,
   FollowUp,
   FollowUpInput,
@@ -22,6 +24,29 @@ import type {
 
 export function useProspects(filters: ProspectFilters = {}) {
   return useQuery({ queryKey: qk.prospects(filters), queryFn: () => api.prospects.list(filters) })
+}
+
+export function usePipelineAnalytics(months = 6) {
+  return useQuery({ queryKey: qk.pipelineAnalytics(months), queryFn: () => api.prospects.analytics(months), placeholderData: (prev) => prev })
+}
+
+export function useDuplicateProspects(enabled = true) {
+  return useQuery({ queryKey: qk.duplicates, queryFn: () => api.prospects.duplicates(), enabled, staleTime: 60_000 })
+}
+
+export function useMergeProspects() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ targetId, sourceId, fields }: { targetId: ID; sourceId: ID; fields?: Partial<Record<MergeField, MergeChoice>> }) =>
+      api.prospects.merge(targetId, sourceId, fields),
+    onSuccess: (p, { sourceId }) => {
+      qc.removeQueries({ queryKey: qk.prospect(sourceId) })
+      qc.setQueryData(qk.prospect(p.id), p)
+      invalidateScopes(qc, [...SCOPES.prospects, ...SCOPES.followUps, 'tasks', 'projects', 'knowledge'])
+      toast.success('Prospects merged', { description: `History moved into ${p.name}` })
+    },
+    onError: (e) => toastError(e, 'Couldn’t merge the prospects'),
+  })
 }
 
 export function useProspect(id: ID | undefined) {

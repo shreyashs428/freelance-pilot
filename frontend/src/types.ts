@@ -133,6 +133,20 @@ export interface Prospect {
   score: number
   nextFollowUpAt: Timestamp | null
   openTaskCount: number
+  /** YYYY-MM-DD; drives the revenue forecast. */
+  expectedCloseDate: string | null
+  stageChangedAt: Timestamp
+  daysInStage: number
+  /** Set when an open deal is going cold (no contact, stuck in stage, close date passed). */
+  stale: StaleInfo | null
+}
+
+export type StaleReason = 'close_date_passed' | 'no_contact' | 'stuck_in_stage'
+
+export interface StaleInfo {
+  reason: StaleReason
+  days: number
+  label: string
 }
 
 export interface Activity {
@@ -391,6 +405,7 @@ export type NextActionKind =
   | 'bill_unbilled_time'
   | 'revive_cold_deal'
   | 'project_deadline'
+  | 'update_close_date'
 
 export interface NextAction {
   id: string
@@ -628,12 +643,190 @@ export interface ProspectInput {
   tags?: string[]
   notes?: string | null
   lostReason?: string | null
+  expectedCloseDate?: string | null
 }
 
 export interface ProspectFilters {
   stage?: ProspectStage
   source?: ProspectSource
   q?: string
+  stale?: boolean
+}
+
+// ---------------------------------------------------------------- Round 4: pipeline intelligence
+
+export interface FunnelStep {
+  stage: ProspectStage
+  reached: number
+  value: number
+  current: number
+  /** % (0-100) of the previous step that reached this one; null for the first. */
+  conversion: number | null
+}
+
+export interface StageVelocity {
+  stage: ProspectStage
+  avgDays: number | null
+  medianDays: number | null
+  samples: number
+  openDeals: number
+  openAvgDays: number | null
+}
+
+export interface SourceStats {
+  source: ProspectSource
+  deals: number
+  open: number
+  won: number
+  lost: number
+  winRate: number | null
+  wonValue: number
+  pipelineValue: number
+  avgDealSize: number | null
+}
+
+export interface ForecastMonth {
+  /** YYYY-MM */
+  month: string
+  won: number
+  weighted: number
+  bestCase: number
+  deals: number
+  overdueDeals: number
+}
+
+export interface StaleDeal extends StaleInfo {
+  id: ID
+  name: string
+  company: string | null
+  stage: ProspectStage
+  value: number
+  probability: number
+}
+
+export interface PipelineAnalytics {
+  generatedAt: Timestamp
+  months: number
+  from: string
+  today: string
+  summary: {
+    openDeals: number
+    pipelineValue: number
+    weightedValue: number
+    won: number
+    lost: number
+    winRate: number | null
+    wonValue: number
+    avgDealSize: number | null
+    avgCycleDays: number | null
+    staleCount: number
+    staleValue: number
+    weightedNext90Days: number
+  }
+  funnel: FunnelStep[]
+  velocity: StageVelocity[]
+  bySource: SourceStats[]
+  forecast: { months: ForecastMonth[]; unscheduled: { deals: number; value: number; weighted: number } }
+  lostReasons: { reason: string; count: number; value: number }[]
+  staleDeals: StaleDeal[]
+}
+
+export type DuplicateReason = 'same_email' | 'same_phone' | 'same_name_company' | 'same_name'
+
+export interface DuplicateGroup {
+  reason: DuplicateReason
+  label: string
+  prospects: Prospect[]
+}
+
+export const MERGE_FIELDS = ['name', 'company', 'email', 'phone', 'website', 'source', 'stage', 'value', 'probability', 'expectedCloseDate', 'lostReason'] as const
+export type MergeField = (typeof MERGE_FIELDS)[number]
+export type MergeChoice = 'target' | 'source'
+
+export type ImportEntity = 'prospects' | 'tasks'
+export type ImportRowStatus = 'new' | 'duplicate' | 'invalid'
+export type ImportDuplicateMode = 'skip' | 'update' | 'create'
+
+export interface ImportRowPreview {
+  row: number
+  status: ImportRowStatus
+  data: Record<string, unknown>
+  errors: string[]
+  warnings: string[]
+  duplicateOf: { id: ID | null; label: string; row: number | null } | null
+}
+
+export interface ImportPreview {
+  entity: ImportEntity
+  headers: string[]
+  /** field key → CSV header (unmapped fields are absent) */
+  mapping: Record<string, string>
+  suggestedMapping: Record<string, string>
+  fields: { key: string; label: string; required: boolean }[]
+  totalRows: number
+  counts: Record<ImportRowStatus, number>
+  rows: ImportRowPreview[]
+}
+
+export interface ImportResult {
+  entity: ImportEntity
+  created: number
+  updated: number
+  skipped: number
+  invalid: number
+  errors: { row: number; message: string }[]
+}
+
+export interface TemplateVariable {
+  name: string
+  description: string
+  example: string
+}
+
+export interface TemplateSummary {
+  id: ID
+  title: string
+  tags: string[]
+  excerpt: string
+  variables: string[]
+  hasSubject: boolean
+  updatedAt: Timestamp
+}
+
+export interface TemplateList {
+  variables: TemplateVariable[]
+  templates: TemplateSummary[]
+}
+
+export interface RenderedTemplate {
+  templateId: ID | null
+  title: string | null
+  prospectId: ID | null
+  subject: string | null
+  body: string
+  variables: { name: string; value: string | null; missing: boolean }[]
+  missing: string[]
+  unknown: string[]
+}
+
+export interface ProposalSource {
+  ref: number
+  title: string | null
+  source: string | null
+  date: string | null
+}
+
+export interface GeneratedProposal {
+  title: string
+  summary: string
+  markdown: string
+  sections: { heading: string; body: string }[]
+  pricing: { items: { description: string; amount: number; hours: number | null }[]; total: number; currency: string }
+  timelineWeeks: number | null
+  assumptions: string[]
+  nextStep: string
+  sources: ProposalSource[]
+  warnings: string[]
 }
 
 export interface ActivityInput {

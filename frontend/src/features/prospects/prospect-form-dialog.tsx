@@ -13,6 +13,7 @@ type FormState = Required<Pick<ProspectInput, 'name' | 'source' | 'stage' | 'val
   website: string
   notes: string
   probability: string
+  expectedCloseDate: string
 }
 
 function initial(p?: Prospect, d?: CreateDefaults): FormState {
@@ -28,6 +29,7 @@ function initial(p?: Prospect, d?: CreateDefaults): FormState {
     probability: p ? String(p.probability) : '',
     tags: p?.tags ?? [],
     notes: p?.notes ?? '',
+    expectedCloseDate: p?.expectedCloseDate ?? '',
   }
 }
 
@@ -70,6 +72,7 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
       value: Number(form.value) || 0,
       tags: form.tags,
       notes: form.notes.trim() || null,
+      expectedCloseDate: form.expectedCloseDate || null,
       ...(prob !== undefined ? { probability: prob } : {}),
     }
     if (editing) update.mutate({ id: prospect.id, patch: body }, { onSuccess: () => onClose() })
@@ -121,6 +124,9 @@ export function ProspectFormDialog({ open, onClose, prospect, defaults }: { open
         </Field>
         <Field label="Probability (%)" hint="Leave empty to use the stage default" error={errors.probability}>
           <Input type="number" min={0} max={100} value={form.probability} onChange={(e) => set('probability', e.target.value)} placeholder="Auto" />
+        </Field>
+        <Field label="Expected close date" hint="Feeds the revenue forecast" className="sm:col-span-2">
+          <Input type="date" value={form.expectedCloseDate} onChange={(e) => set('expectedCloseDate', e.target.value)} className="sm:max-w-56" />
         </Field>
         <Field label="Tags" className="sm:col-span-2">
           <TagInput value={form.tags} onChange={(t) => set('tags', t)} />

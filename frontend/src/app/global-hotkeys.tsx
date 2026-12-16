@@ -28,6 +28,7 @@ export function GlobalHotkeys() {
     'g t': () => navigate('/tasks'),
     'g a': () => navigate('/calendar'),
     'g p': () => navigate('/prospects'),
+    'g l': () => navigate('/pipeline'),
     'g f': () => navigate('/follow-ups'),
     'g j': () => navigate('/projects'),
     'g i': () => navigate('/time'),

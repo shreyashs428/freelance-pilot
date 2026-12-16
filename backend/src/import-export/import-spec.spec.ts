@@ -1,0 +1,69 @@
+import { buildRow, headerKey, parseDateCell, parseMoney, suggestMapping, unescapeCell } from './import-spec';
+
+describe('import spec', () => {
+  it('maps exported headers and common CRM synonyms', () => {
+    expect(suggestMapping('prospects', ['Full Name', 'Organization', 'E-mail', 'Deal Value', 'Lead Source', 'Deal stage', 'Close date', 'Random'])).toEqual({
+      name: 'Full Name',
+      company: 'Organization',
+      email: 'E-mail',
+      value: 'Deal Value',
+      source: 'Lead Source',
+      stage: 'Deal stage',
+      expectedCloseDate: 'Close date',
+    });
+    expect(suggestMapping('tasks', ['Title', 'Status', 'Priority', 'Due date', 'Estimate (min)', 'Project', 'Prospect', 'Tags', 'Description'])).toEqual({
+      title: 'Title',
+      status: 'Status',
+      priority: 'Priority',
+      dueDate: 'Due date',
+      estimateMinutes: 'Estimate (min)',
+      project: 'Project',
+      prospect: 'Prospect',
+      tags: 'Tags',
+      description: 'Description',
+    });
+    expect(headerKey(' Expected-Close Date (UTC) ')).toBe('expected close date utc');
+  });
+
+  it('never maps one column to two fields', () => {
+    const m = suggestMapping('tasks', ['Name', 'Notes']);
+    expect(m).toEqual({ title: 'Name', description: 'Notes' });
+  });
+
+  it('parses money in US and European formats', () => {
+    expect(parseMoney('$18,000')).toBe(18000);
+    expect(parseMoney('18.000,50 €')).toBe(18000.5);
+    expect(parseMoney('1,234,567.8')).toBe(1234567.8);
+    expect(parseMoney('12,5')).toBe(12.5);
+    expect(parseMoney('abc')).toBeNull();
+  });
+
+  it('parses dates in several formats and rejects impossible ones', () => {
+    expect(parseDateCell('2027-01-12')).toBe('2027-01-12');
+    expect(parseDateCell('2027/1/2')).toBe('2027-01-02');
+    expect(parseDateCell('12.01.2027')).toBe('2027-01-12');
+    expect(parseDateCell('1/12/2027')).toBe('2027-01-12');
+    expect(parseDateCell('25/12/2026')).toBe('2026-12-25');
+    expect(parseDateCell('2026-12-16T10:00:00Z')).toBe('2026-12-16');
+    expect(parseDateCell('2027-02-30')).toBeNull();
+    expect(parseDateCell('soon')).toBeNull();
+  });
+
+  it('builds a prospect row with enum aliases, tags, percent and warnings', () => {
+    const headers = ['Name', 'Stage', 'Source', 'Value', 'Probability', 'Tags', 'Close'];
+    const mapping = { name: 'Name', stage: 'Stage', source: 'Source', value: 'Value', probability: 'Probability', tags: 'Tags', expectedCloseDate: 'Close' };
+    const r = buildRow('prospects', headers, ['Ada', 'Proposal sent', 'Cold email', '$9,500', '0.6', 'SaaS; Priority', 'next week'], mapping);
+    expect(r.data).toEqual({ name: 'Ada', stage: 'proposal', source: 'cold_outreach', value: 9500, probability: 60, tags: ['saas', 'priority'] });
+    expect(r.warnings).toEqual(['Expected close date “next week” is not a date; left empty']);
+    expect(r.errors).toEqual([]);
+    expect(buildRow('prospects', headers, ['', 'won', '', '', '', '', ''], mapping).errors).toEqual(['Name is required']);
+    expect(buildRow('prospects', headers, ['B', 'zombie', '', '', '45%', '', ''], mapping)).toMatchObject({ data: { name: 'B', probability: 45 }, warnings: ['Unknown stage “zombie”; using the default'] });
+  });
+
+  it('keeps references by name for tasks and strips the formula-escape apostrophe', () => {
+    const r = buildRow('tasks', ['Title', 'Project', 'Status'], ["'=1+1 budget check", 'Greenleaf', 'In progress'], { title: 'Title', project: 'Project', status: 'Status' });
+    expect(r.data).toEqual({ title: '=1+1 budget check', status: 'in_progress' });
+    expect(r.refs).toEqual({ project: 'Greenleaf' });
+    expect(unescapeCell("'hello")).toBe("'hello");
+  });
+});

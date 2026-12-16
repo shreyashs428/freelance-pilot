@@ -75,6 +75,12 @@ TRIGGERS: dict[str, str] = {
     "bulk_update_tasks": "all tasks every bulk several many move all reschedule all close all",
     "draft_email": "email draft write message reply follow-up email intro proposal thank",
     "plan_day": "plan my day today schedule agenda prioritise focus hours",
+    "get_pipeline_analytics": "pipeline analytics forecast conversion funnel win rate close rate velocity stuck stage lead source best channel lost reasons revenue quarter expected close sales performance",
+    "find_duplicate_prospects": "duplicate duplicates same person twice double dedupe clean up crm",
+    "merge_prospects": "merge combine duplicate dedupe same prospect into one",
+    "list_templates": "templates template snippets canned saved message boilerplate",
+    "render_template": "template fill in use template personalise variables canned message",
+    "generate_proposal": "proposal write proposal quote estimate pitch scope pricing sow statement of work offer",
 }
 
 #: Tools a picked tool usually needs (lookups before writes, related next steps).
@@ -91,10 +97,15 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "plan_day": ("list_tasks", "list_follow_ups", "get_agenda"),
     "reschedule_item": ("get_agenda", "list_tasks", "list_follow_ups"), "get_agenda": ("reschedule_item",),
     "get_notifications": ("get_next_actions",), "get_next_actions": ("draft_email",), "create_prospect": ("schedule_follow_up",),
+    "merge_prospects": ("find_duplicate_prospects", "list_prospects"), "find_duplicate_prospects": ("merge_prospects",),
+    "render_template": ("list_templates", "list_prospects"), "list_templates": ("render_template",),
+    "generate_proposal": ("get_prospect", "list_prospects", "log_activity", "schedule_follow_up"),
+    "get_pipeline_analytics": ("list_prospects",),
 }
 
 CONTEXT_TOOLS: dict[str, tuple[str, ...]] = {
-    "prospect": ("get_prospect", "update_prospect", "move_prospect_stage", "log_activity", "schedule_follow_up", "draft_email", "list_invoices"),
+    "prospect": ("get_prospect", "update_prospect", "move_prospect_stage", "log_activity", "schedule_follow_up", "draft_email", "list_invoices",
+                 "generate_proposal", "render_template"),
     "project": ("list_tasks", "update_project", "get_unbilled_time", "create_invoice", "create_task"),
     "task": ("get_task", "update_task", "complete_task", "create_subtasks", "start_timer"),
 }

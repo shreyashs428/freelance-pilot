@@ -2,7 +2,7 @@
 
 export const VIEW_KEYS = {
   tasks: ['q', 'priority', 'projectId', 'prospectId', 'due', 'tag', 'recurring', 'view', 'done'],
-  prospects: ['q', 'source', 'view'],
+  prospects: ['q', 'source', 'stale', 'view'],
 } as const
 
 export type ViewKeyScope = keyof typeof VIEW_KEYS

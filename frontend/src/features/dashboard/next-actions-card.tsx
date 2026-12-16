@@ -1,4 +1,4 @@
-import { AlarmClock, ArrowRight, CalendarX, Coins, FileText, Flag, ListTodo, Snowflake, Sparkles, Target, Wallet } from 'lucide-react'
+import { AlarmClock, ArrowRight, CalendarClock, CalendarX, Coins, FileText, Flag, ListTodo, Snowflake, Sparkles, Target, Wallet } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -18,6 +18,7 @@ const KIND_ICON: Record<NextActionKind, ReactNode> = {
   bill_unbilled_time: <Coins />,
   revive_cold_deal: <Snowflake />,
   project_deadline: <Flag />,
+  update_close_date: <CalendarClock />,
 }
 
 const PRIORITY: Record<NextAction['priority'], { tone: BadgeTone; label: string; dot: string }> = {

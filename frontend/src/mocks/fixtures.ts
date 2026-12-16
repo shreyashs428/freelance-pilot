@@ -46,7 +46,10 @@ export type TaskRow = Omit<Task, 'projectName' | 'prospectName' | 'subtaskCount'
   recurrence?: TaskRecurrence | null
   nextOccurrenceId?: string | null
 }
-export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskCount'>
+export type ProspectRow = Omit<Prospect, 'score' | 'nextFollowUpAt' | 'openTaskCount' | 'daysInStage' | 'stale' | 'expectedCloseDate' | 'stageChangedAt'> & {
+  expectedCloseDate?: string | null
+  stageChangedAt?: string
+}
 export type ProjectRow = Omit<Project, 'prospectName' | 'taskCount' | 'doneTaskCount' | 'trackedMinutes'>
 export type TimeRow = Omit<TimeEntry, 'taskTitle' | 'projectName' | 'minutes' | 'invoiceNumber'> & { invoiceItemId?: string | null }
 export type InvoiceRow = Omit<Invoice, 'status' | 'projectName' | 'amountDue' | 'daysOverdue' | 'itemCount' | 'billedMinutes'> & { status: InvoiceStatus; items: InvoiceItem[] }
@@ -90,15 +93,16 @@ export function seed(): MockDb {
     source, stage, value, probability, tags: [], notes: null, lastContactedAt: null, lostReason: null, position: 0, createdAt: created, updatedAt: created, ...extra,
   })
   const prospects: ProspectRow[] = [
-    p('p1', 'Maya Chen', 'Acme Corp', 'negotiation', 18000, 75, 'referral', { tags: ['saas', 'redesign'], notes: 'Wants the dashboard redesign shipped before their Q1 board meeting. Budget approved; legal reviewing the MSA.', lastContactedAt: iso(-2 * DAY), position: 0 }),
-    p('p2', 'Jonas Weber', 'Nordlicht GmbH', 'proposal', 12500, 50, 'linkedin', { tags: ['ecommerce'], notes: 'Shopify headless migration. Sent proposal v2 with phased pricing.', lastContactedAt: iso(-9 * DAY), position: 0 }),
-    p('p3', 'Priya Natarajan', 'Bloom Health', 'qualified', 22000, 30, 'website', { tags: ['healthcare', 'mobile'], notes: 'React Native app for patient check-ins. HIPAA questions pending.', lastContactedAt: iso(-4 * DAY), position: 0 }),
+    p('p1', 'Maya Chen', 'Acme Corp', 'negotiation', 18000, 75, 'referral', { tags: ['saas', 'redesign'], notes: 'Wants the dashboard redesign shipped before their Q1 board meeting. Budget approved; legal reviewing the MSA.', lastContactedAt: iso(-2 * DAY), position: 0, expectedCloseDate: isoDate(9) }),
+    p('p2', 'Jonas Weber', 'Nordlicht GmbH', 'proposal', 12500, 50, 'linkedin', { tags: ['ecommerce'], notes: 'Shopify headless migration. Sent proposal v2 with phased pricing.', lastContactedAt: iso(-12 * DAY), position: 0, expectedCloseDate: isoDate(-3) }),
+    p('p3', 'Priya Natarajan', 'Bloom Health', 'qualified', 22000, 30, 'website', { tags: ['healthcare', 'mobile'], notes: 'React Native app for patient check-ins. HIPAA questions pending.', lastContactedAt: iso(-4 * DAY), position: 0, expectedCloseDate: isoDate(40) }),
     p('p4', 'Sam Okafor', 'Fieldnote', 'contacted', 6000, 20, 'cold_outreach', { tags: ['marketing-site'], lastContactedAt: iso(-16 * DAY), position: 0 }),
     p('p5', 'Lucía Romero', 'Studio Pez', 'lead', 4500, 10, 'upwork', { tags: ['branding'], position: 0 }),
     p('p6', 'Tom Becker', 'Lattice Labs', 'won', 15000, 100, 'referral', { tags: ['saas'], lastContactedAt: iso(-20 * DAY), position: 0 }),
     p('p7', 'Hana Sato', 'Kumo Analytics', 'lost', 9000, 0, 'linkedin', { lostReason: 'Went with an in-house team', position: 0 }),
     p('p8', 'Diego Alvarez', 'Ruta Logistics', 'lead', 8000, 10, 'referral', { tags: ['dashboard'], position: 1 }),
-    p('p9', 'Grace Kim', 'Northwind', 'proposal', 9500, 50, 'website', { lastContactedAt: iso(-3 * DAY), position: 1 }),
+    p('p9', 'Grace Kim', 'Northwind', 'proposal', 9500, 50, 'website', { lastContactedAt: iso(-3 * DAY), position: 1, expectedCloseDate: isoDate(20) }),
+    p('p10', 'Maya Chen', 'Acme Corporation', 'lead', 0, 10, 'website', { email: 'MAYA@acmecorp.com', position: 2 }),
   ]
 
   const projects: ProjectRow[] = [

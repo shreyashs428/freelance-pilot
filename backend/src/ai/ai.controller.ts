@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AccessToken, CurrentUser } from '../common/decorators/current-user.decorator';
 import type { User } from '../users/user.entity';
-import { BreakdownDto, ChatDto, DraftEmailDto, FeedbackDto, RagSearchDto, RenameConversationDto, UsageQueryDto } from './ai.dto';
+import { BreakdownDto, ChatDto, DraftEmailDto, ProposalDto, FeedbackDto, RagSearchDto, RenameConversationDto, UsageQueryDto } from './ai.dto';
 import { AiService } from './ai.service';
 import { ChatService } from './chat.service';
 
@@ -83,6 +83,12 @@ export class AiController {
   @HttpCode(200)
   draftEmail(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: DraftEmailDto) {
     return this.ai.draftEmail(user, token, dto);
+  }
+
+  @Post('proposals')
+  @HttpCode(200)
+  proposal(@CurrentUser() user: User, @AccessToken() token: string, @Body() dto: ProposalDto) {
+    return this.ai.proposal(user, token, dto);
   }
 
   // ---- RAG (works without an LLM provider)

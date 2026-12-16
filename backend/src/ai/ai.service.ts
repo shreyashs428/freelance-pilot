@@ -5,7 +5,7 @@ import { Prospect } from '../prospects/prospect.entity';
 import { Task } from '../tasks/task.entity';
 import type { User } from '../users/user.entity';
 import { AiClient, aiDisabled, AiUnreachableError, type AiStatus } from './ai-client.service';
-import { BreakdownDto, DraftEmailDto, RagSearchDto } from './ai.dto';
+import { BreakdownDto, DraftEmailDto, ProposalDto, RagSearchDto } from './ai.dto';
 
 const ragUnavailable = () =>
   new HttpException({ statusCode: 503, message: 'The knowledge index service is unreachable', error: 'RAG_UNAVAILABLE' }, 503);
@@ -70,6 +70,12 @@ export class AiService {
       notes: dto.notes ?? null,
       user: this.profile(user),
     });
+  }
+
+  /** Round 4: RAG proposal generator (past proposals + rate card + this prospect's history). */
+  async proposal(user: User, token: string, dto: ProposalDto) {
+    await findOwned(this.db.manager, Prospect, user.id, dto.prospectId, 'Prospect');
+    return this.feature('/v1/proposals/generate', { userToken: token, prospectId: dto.prospectId, brief: dto.brief ?? null, user: this.profile(user) });
   }
 
   ragStats(token: string) {

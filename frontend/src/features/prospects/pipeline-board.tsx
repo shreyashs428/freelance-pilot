@@ -11,7 +11,7 @@ import { useUiStore } from '@/stores/ui'
 import { PROSPECT_STAGES, type Prospect, type ProspectFilters, type ProspectStage } from '@/types'
 import { useNavigate } from 'react-router-dom'
 import { useReorderProspects } from './hooks'
-import { ScoreBadge } from './prospect-badges'
+import { CloseDate, ScoreBadge, StaleBadge } from './prospect-badges'
 
 const COLUMNS = PROSPECT_STAGES.map((s) => ({ id: s, title: STAGE_META[s].label, dot: STAGE_META[s].dot }))
 
@@ -25,6 +25,7 @@ export function ProspectCard({ p, overlay }: { p: Prospect; overlay?: boolean })
         'cursor-grab rounded-xl border border-border bg-surface p-3 shadow-soft transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-px hover:border-accent/30 hover:shadow-glow active:cursor-grabbing motion-reduce:hover:translate-y-0',
         overlay && 'border-accent/40 shadow-pop',
         p.stage === 'won' && 'border-emerald-500/30',
+        p.stale && 'border-sky-500/30',
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -42,6 +43,12 @@ export function ProspectCard({ p, overlay }: { p: Prospect; overlay?: boolean })
       {p.nextFollowUpAt && (
         <div className={cn('mt-2 flex items-center gap-1 text-[11px] font-medium', overdue ? 'text-rose-600 dark:text-rose-400' : 'text-fg-subtle')}>
           <CalendarClock className="size-3" /> Follow up {formatRelativeTime(p.nextFollowUpAt)}
+        </div>
+      )}
+      {(p.expectedCloseDate || p.stale) && p.stage !== 'won' && p.stage !== 'lost' && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <CloseDate date={p.expectedCloseDate} />
+          <StaleBadge stale={p.stale} />
         </div>
       )}
     </article>

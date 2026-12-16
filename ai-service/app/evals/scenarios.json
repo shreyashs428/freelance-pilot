@@ -49,5 +49,13 @@
   {"id": "alerts", "message": "Any alerts I should look at?", "tools": ["get_notifications"], "plan": false},
   {"id": "move-follow-up", "message": "Push the follow-up with Marco to next Thursday", "tools": ["reschedule_item", "list_follow_ups"], "plan": false},
   {"id": "recurring-task", "message": "Create a recurring task to send invoices every month on the 1st", "tools": ["create_task"], "plan": false},
-  {"id": "stop-repeating", "message": "Stop repeating the weekly review task", "tools": ["update_task", "list_tasks"], "plan": false}
+  {"id": "stop-repeating", "message": "Stop repeating the weekly review task", "tools": ["update_task", "list_tasks"], "plan": false},
+  {"id": "pipeline-forecast", "message": "What revenue can I expect to close this quarter?", "tools": ["get_pipeline_analytics"], "plan": false},
+  {"id": "conversion", "message": "Which lead source converts best and where do deals get stuck?", "tools": ["get_pipeline_analytics"], "plan": false},
+  {"id": "stale-deals", "message": "Which deals are going cold?", "tools": ["list_prospects"], "plan": false},
+  {"id": "lost-reasons", "message": "Why am I losing deals lately?", "tools": ["get_pipeline_analytics"], "plan": false},
+  {"id": "duplicates", "message": "Do I have any duplicate leads in my CRM?", "tools": ["find_duplicate_prospects"], "plan": false},
+  {"id": "merge", "message": "Merge the two Sarah Chen records into one", "tools": ["merge_prospects", "find_duplicate_prospects"], "plan": false},
+  {"id": "write-proposal", "message": "Write a proposal for Bloom Studio for the website redesign", "tools": ["generate_proposal", "list_prospects"], "plan": false},
+  {"id": "use-template", "message": "Fill in my kickoff welcome template for Northwind", "tools": ["render_template", "list_templates"], "plan": false}
 ]

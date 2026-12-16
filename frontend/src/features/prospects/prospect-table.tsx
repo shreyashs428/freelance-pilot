@@ -4,13 +4,13 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar, EmptyState, Skeleton } from '@/components/ui'
 import { SOURCE_LABELS, STAGE_META } from '@/lib/constants'
-import { formatCurrency, formatRelativeTime } from '@/lib/format'
+import { formatCurrency, formatRelativeTime, formatShortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 import { PROSPECT_STAGES, type Prospect } from '@/types'
-import { ScoreBadge, StagePill } from './prospect-badges'
+import { ScoreBadge, StaleBadge, StagePill } from './prospect-badges'
 
-type Key = 'name' | 'stage' | 'value' | 'score' | 'nextFollowUpAt' | 'source' | 'lastContactedAt'
+type Key = 'name' | 'stage' | 'value' | 'score' | 'nextFollowUpAt' | 'source' | 'lastContactedAt' | 'expectedCloseDate'
 
 const stageRank = (s: Prospect['stage']) => PROSPECT_STAGES.indexOf(s)
 
@@ -30,6 +30,8 @@ function cmp(a: Prospect, b: Prospect, k: Key) {
       return (a.nextFollowUpAt ?? '9999').localeCompare(b.nextFollowUpAt ?? '9999')
     case 'lastContactedAt':
       return (a.lastContactedAt ?? '').localeCompare(b.lastContactedAt ?? '')
+    case 'expectedCloseDate':
+      return (a.expectedCloseDate ?? '9999').localeCompare(b.expectedCloseDate ?? '9999')
   }
 }
 
@@ -68,13 +70,14 @@ export function ProspectTable({ prospects, loading }: { prospects: Prospect[]; l
 
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-soft">
-      <table className="w-full min-w-[760px] text-[13px]">
+      <table className="w-full min-w-[860px] text-[13px]">
         <thead className="border-b border-border bg-surface-2/50">
           <tr>
             {th('name', 'Prospect')}
             {th('stage', 'Stage')}
             {th('value', 'Value', 'text-right')}
             {th('score', 'Score')}
+            {th('expectedCloseDate', 'Close date')}
             {th('nextFollowUpAt', 'Next follow-up')}
             {th('lastContactedAt', 'Last contact')}
             {th('source', 'Source')}
@@ -106,11 +109,17 @@ export function ProspectTable({ prospects, loading }: { prospects: Prospect[]; l
                 </a>
               </td>
               <td className="px-3 py-2.5">
-                <StagePill stage={p.stage} />
+                <span className="flex flex-wrap items-center gap-1">
+                  <StagePill stage={p.stage} />
+                  <StaleBadge stale={p.stale} compact />
+                </span>
               </td>
               <td className="px-3 py-2.5 text-right font-medium tabular">{formatCurrency(p.value, currency)}</td>
               <td className="px-3 py-2.5">
                 <ScoreBadge score={p.score} />
+              </td>
+              <td className={cn('px-3 py-2.5 text-xs tabular', p.expectedCloseDate && p.stale?.reason === 'close_date_passed' ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-fg-muted')}>
+                {p.expectedCloseDate ? formatShortDate(p.expectedCloseDate) : '—'}
               </td>
               <td className={cn('px-3 py-2.5 text-xs tabular', p.nextFollowUpAt && new Date(p.nextFollowUpAt) < new Date() ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-fg-muted')}>
                 {p.nextFollowUpAt ? formatRelativeTime(p.nextFollowUpAt) : '—'}

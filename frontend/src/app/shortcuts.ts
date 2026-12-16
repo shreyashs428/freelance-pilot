@@ -17,6 +17,7 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
       { keys: ['G', 'T'], label: 'Go to tasks' },
       { keys: ['G', 'A'], label: 'Go to calendar' },
       { keys: ['G', 'P'], label: 'Go to prospects' },
+      { keys: ['G', 'L'], label: 'Go to pipeline insights' },
       { keys: ['G', 'F'], label: 'Go to follow-ups' },
       { keys: ['G', 'J'], label: 'Go to projects' },
       { keys: ['G', 'I'], label: 'Go to time tracking' },

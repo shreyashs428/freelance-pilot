@@ -322,7 +322,8 @@ describe('AI routes against a fake AI service (e2e)', () => {
       await api().post('/api/ai/insights/prospect/00000000-0000-4000-8000-000000000000').set(bearer(u.token)).expect(404);
       await api().post('/api/ai/draft-email').set(bearer(u.token)).send({ prospectId: '00000000-0000-4000-8000-000000000000', purpose: 'intro' }).expect(404);
       await api().post('/api/ai/draft-email').set(bearer(u.token)).send({ prospectId, purpose: 'spam' }).expect(400);
-      expect(fake.requests.slice(n).filter((r) => r.path !== '/health')).toEqual([]);
+      // Background RAG syncs (debounced from the writes in beforeAll) may land in this window; they are not feature calls.
+      expect(fake.requests.slice(n).filter((r) => r.path !== '/health' && r.path !== '/v1/rag/sync')).toEqual([]);
     });
 
     it('maps AI service errors to the backend error shape, keeping the status', async () => {

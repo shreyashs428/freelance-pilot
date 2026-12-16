@@ -66,6 +66,9 @@ def prospect(p: dict[str, Any]) -> dict[str, Any]:
             "tags": p.get("tags") or None,
             "notes": _trunc(p.get("notes"), 300),
             "lostReason": p.get("lostReason"),
+            "expectedCloseDate": p.get("expectedCloseDate"),
+            "daysInStage": p.get("daysInStage") or None,
+            "stale": (p.get("stale") or {}).get("label"),
         }
     )
 

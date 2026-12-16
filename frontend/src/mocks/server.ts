@@ -21,6 +21,10 @@ import type {
   Project,
   Prospect,
   ProspectStage,
+  PipelineAnalytics,
+  StaleInfo,
+  ImportPreview,
+  ImportRowPreview,
   RecurrenceInput,
   RetrievedChunk,
   RunStats,
@@ -102,12 +106,35 @@ function viewTask(row: TaskRow): Task {
   }
 }
 
+// Mirrors backend/src/prospects/stale.ts (thresholds in days).
+const NO_CONTACT_DAYS: Partial<Record<ProspectStage, number>> = { lead: 14, contacted: 10, qualified: 14, proposal: 10, negotiation: 7 }
+const STUCK_DAYS: Partial<Record<ProspectStage, number>> = { lead: 45, contacted: 30, qualified: 30, proposal: 30, negotiation: 30 }
+
+function staleOf(p: ProspectRow, daysInStage: number, nextFollowUpAt: string | null): StaleInfo | null {
+  if (p.stage === 'won' || p.stage === 'lost') return null
+  if (p.expectedCloseDate && p.expectedCloseDate < today()) {
+    const days = Math.round((Date.parse(today()) - Date.parse(p.expectedCloseDate)) / DAY)
+    return { reason: 'close_date_passed', days, label: `Close date passed ${days} day${days === 1 ? '' : 's'} ago` }
+  }
+  const since = Math.floor((Date.now() - Date.parse(p.lastContactedAt ?? p.createdAt)) / DAY)
+  const upcoming = nextFollowUpAt && nextFollowUpAt > iso()
+  if (!upcoming && since >= (NO_CONTACT_DAYS[p.stage] ?? 14)) return { reason: 'no_contact', days: since, label: p.lastContactedAt ? `No contact for ${since} days` : `Not contacted in ${since} days` }
+  if (daysInStage >= (STUCK_DAYS[p.stage] ?? 30)) return { reason: 'stuck_in_stage', days: daysInStage, label: `${daysInStage} days in ${p.stage}` }
+  return null
+}
+
 function viewProspect(p: ProspectRow): Prospect {
   const next = db.followUps.filter((f) => f.prospectId === p.id && !f.done).sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0]
   const daysSince = p.lastContactedAt ? (Date.now() - new Date(p.lastContactedAt).getTime()) / DAY : 30
   const score = p.stage === 'won' ? 100 : p.stage === 'lost' ? 0 : Math.round(Math.max(5, Math.min(98, p.probability * 0.6 + Math.min(30, p.value / 800) + Math.max(0, 20 - daysSince))))
+  const stageChangedAt = p.stageChangedAt ?? p.createdAt
+  const daysInStage = Math.max(0, Math.floor((Date.now() - Date.parse(stageChangedAt)) / DAY))
   return {
     ...p,
+    expectedCloseDate: p.expectedCloseDate ?? null,
+    stageChangedAt,
+    daysInStage,
+    stale: staleOf(p, daysInStage, next?.dueAt ?? null),
     score,
     nextFollowUpAt: next?.dueAt ?? null,
     openTaskCount: db.tasks.filter((t) => t.prospectId === p.id && t.status !== 'done' && !t.parentId).length,
@@ -182,6 +209,7 @@ function changeStage(p: ProspectRow, stage: ProspectStage, probability?: number)
   if (p.stage === stage) return
   logActivity(p.id, 'stage_change', `Stage changed from ${p.stage} to ${stage}`)
   p.stage = stage
+  p.stageChangedAt = iso()
   p.probability = probability ?? STAGE_PROBABILITY[stage]
 }
 
@@ -802,10 +830,217 @@ on('DELETE', '/tasks/:id', ({ params }) => {
   return ok()
 })
 
+
+// ── Round 4: pipeline analytics, duplicates, import/export, templates ───────
+const MERGE_FIELDS = ['name', 'company', 'email', 'phone', 'website', 'source', 'stage', 'value', 'probability', 'expectedCloseDate', 'lostReason'] as const
+const OPEN_STAGES: ProspectStage[] = ['lead', 'contacted', 'qualified', 'proposal', 'negotiation']
+
+function pipelineAnalytics(months: number): PipelineAnalytics {
+  const views = db.prospects.map(viewProspect)
+  const open = views.filter((p) => OPEN_STAGES.includes(p.stage))
+  const won = views.filter((p) => p.stage === 'won')
+  const lost = views.filter((p) => p.stage === 'lost')
+  const reachedIdx = (p: Prospect) => (p.stage === 'lost' ? Math.max(0, PROSPECT_STAGES.indexOf((p.lostReason ? 'proposal' : 'lead') as ProspectStage)) : PROSPECT_STAGES.indexOf(p.stage))
+  const funnelStages: ProspectStage[] = ['lead', 'contacted', 'qualified', 'proposal', 'negotiation', 'won']
+  let prev = 0
+  const funnel = funnelStages.map((stage, i) => {
+    const reached = views.filter((p) => reachedIdx(p) >= i).length
+    const step = { stage, reached, value: views.filter((p) => reachedIdx(p) >= i).reduce((n, p) => n + p.value, 0), current: views.filter((p) => p.stage === stage).length, conversion: i === 0 || !prev ? null : Math.round((reached / prev) * 1000) / 10 }
+    prev = reached
+    return step
+  })
+  const velocity = OPEN_STAGES.map((stage, i) => ({ stage, avgDays: [6, 5, 8, 12, 9][i], medianDays: [5, 4, 7, 11, 8][i], samples: 3, openDeals: open.filter((p) => p.stage === stage).length, openAvgDays: open.filter((p) => p.stage === stage).length ? Math.round(open.filter((p) => p.stage === stage).reduce((n, p) => n + p.daysInStage, 0) / open.filter((p) => p.stage === stage).length) : null }))
+  const sources = [...new Set(views.map((p) => p.source))]
+  const bySource = sources.map((source) => {
+    const ps = views.filter((p) => p.source === source)
+    const w = ps.filter((p) => p.stage === 'won').length
+    const l = ps.filter((p) => p.stage === 'lost').length
+    const wonValue = ps.filter((p) => p.stage === 'won').reduce((n, p) => n + p.value, 0)
+    return { source, deals: ps.length, open: ps.filter((p) => OPEN_STAGES.includes(p.stage)).length, won: w, lost: l, winRate: w + l ? Math.round((w / (w + l)) * 1000) / 10 : null, wonValue, pipelineValue: ps.filter((p) => OPEN_STAGES.includes(p.stage)).reduce((n, p) => n + p.value, 0), avgDealSize: w ? wonValue / w : null }
+  }).sort((a, b) => b.wonValue - a.wonValue || b.deals - a.deals)
+  const month = (offset: number) => {
+    const d = new Date()
+    d.setUTCDate(1)
+    d.setUTCMonth(d.getUTCMonth() + offset)
+    return d.toISOString().slice(0, 7)
+  }
+  const forecastMonths = [0, 1, 2, 3, 4, 5].map((i) => {
+    const m = month(i)
+    const deals = open.filter((p) => p.expectedCloseDate && (i === 0 ? p.expectedCloseDate.slice(0, 7) <= m : p.expectedCloseDate.slice(0, 7) === m))
+    return { month: m, won: i === 0 ? won.reduce((n, p) => n + p.value, 0) : 0, weighted: deals.reduce((n, p) => n + (p.value * p.probability) / 100, 0), bestCase: deals.reduce((n, p) => n + p.value, 0), deals: deals.length, overdueDeals: i === 0 ? deals.filter((p) => p.expectedCloseDate! < today()).length : 0 }
+  })
+  const unscheduled = open.filter((p) => !p.expectedCloseDate)
+  const stale = open.filter((p) => p.stale)
+  const reasons = new Map<string, { reason: string; count: number; value: number }>()
+  for (const p of lost) {
+    const r = reasons.get(p.lostReason ?? 'No reason given') ?? { reason: p.lostReason ?? 'No reason given', count: 0, value: 0 }
+    r.count += 1
+    r.value += p.value
+    reasons.set(r.reason, r)
+  }
+  return {
+    generatedAt: iso(),
+    months,
+    from: `${month(1 - months)}-01`,
+    today: today(),
+    summary: {
+      openDeals: open.length,
+      pipelineValue: open.reduce((n, p) => n + p.value, 0),
+      weightedValue: Math.round(open.reduce((n, p) => n + (p.value * p.probability) / 100, 0)),
+      won: won.length,
+      lost: lost.length,
+      winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 1000) / 10 : null,
+      wonValue: won.reduce((n, p) => n + p.value, 0),
+      avgDealSize: won.length ? won.reduce((n, p) => n + p.value, 0) / won.length : null,
+      avgCycleDays: 38,
+      staleCount: stale.length,
+      staleValue: stale.reduce((n, p) => n + p.value, 0),
+      weightedNext90Days: Math.round(forecastMonths.slice(0, 3).reduce((n, m) => n + m.weighted, 0)),
+    },
+    funnel,
+    velocity,
+    bySource,
+    forecast: { months: forecastMonths, unscheduled: { deals: unscheduled.length, value: unscheduled.reduce((n, p) => n + p.value, 0), weighted: unscheduled.reduce((n, p) => n + (p.value * p.probability) / 100, 0) } },
+    lostReasons: [...reasons.values()],
+    staleDeals: stale.map((p) => ({ id: p.id, name: p.name, company: p.company, stage: p.stage, value: p.value, probability: p.probability, ...p.stale! })),
+  }
+}
+
+function duplicateGroups() {
+  const groups: { reason: 'same_email' | 'same_name_company' | 'same_name'; label: string; prospects: Prospect[] }[] = []
+  const seen = new Set<string>()
+  const byEmail = new Map<string, ProspectRow[]>()
+  for (const p of db.prospects) if (p.email) byEmail.set(p.email.toLowerCase(), [...(byEmail.get(p.email.toLowerCase()) ?? []), p])
+  for (const ps of byEmail.values()) if (ps.length > 1) {
+    groups.push({ reason: 'same_email', label: 'Same email', prospects: ps.map(viewProspect) })
+    ps.forEach((p) => seen.add(p.id))
+  }
+  const byName = new Map<string, ProspectRow[]>()
+  for (const p of db.prospects.filter((x) => !seen.has(x.id))) byName.set(p.name.toLowerCase(), [...(byName.get(p.name.toLowerCase()) ?? []), p])
+  for (const ps of byName.values()) if (ps.length > 1) groups.push({ reason: 'same_name', label: 'Same name', prospects: ps.map(viewProspect) })
+  return groups
+}
+
+function parseCsvText(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  const src = text.replace(/^\uFEFF/, '')
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') {
+        cell += '"'
+        i++
+      } else if (c === '"') quoted = false
+      else cell += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++
+      row.push(cell)
+      if (row.some((x) => x.trim())) rows.push(row)
+      row = []
+      cell = ''
+    } else cell += c
+  }
+  row.push(cell)
+  if (row.some((x) => x.trim())) rows.push(row)
+  return rows
+}
+
+const IMPORT_FIELDS = {
+  prospects: [
+    { key: 'name', label: 'Name', required: true, synonyms: ['name', 'full name', 'contact', 'client'] },
+    { key: 'company', label: 'Company', required: false, synonyms: ['company', 'organization', 'organisation', 'account'] },
+    { key: 'email', label: 'Email', required: false, synonyms: ['email', 'e-mail', 'email address'] },
+    { key: 'phone', label: 'Phone', required: false, synonyms: ['phone', 'mobile', 'telephone'] },
+    { key: 'value', label: 'Value', required: false, synonyms: ['value', 'deal value', 'amount', 'budget'] },
+    { key: 'stage', label: 'Stage', required: false, synonyms: ['stage', 'status'] },
+    { key: 'expectedCloseDate', label: 'Expected close date', required: false, synonyms: ['expected close date', 'close date'] },
+    { key: 'tags', label: 'Tags', required: false, synonyms: ['tags', 'labels'] },
+  ],
+  tasks: [
+    { key: 'title', label: 'Title', required: true, synonyms: ['title', 'task', 'name'] },
+    { key: 'priority', label: 'Priority', required: false, synonyms: ['priority'] },
+    { key: 'dueDate', label: 'Due date', required: false, synonyms: ['due date', 'due', 'deadline'] },
+    { key: 'status', label: 'Status', required: false, synonyms: ['status'] },
+  ],
+} as const
+
+function analyseImport(entity: 'prospects' | 'tasks', csv: string, mapping?: Record<string, string>) {
+  const [headers = [], ...data] = parseCsvText(csv)
+  const fields = IMPORT_FIELDS[entity]
+  const suggested: Record<string, string> = {}
+  for (const f of fields) {
+    const h = headers.find((x) => (f.synonyms as readonly string[]).includes(x.trim().toLowerCase()) && !Object.values(suggested).includes(x))
+    if (h) suggested[f.key] = h
+  }
+  const map = mapping ?? suggested
+  const rows: (ImportRowPreview & { raw: Record<string, string> })[] = data.map((cells, i) => {
+    const raw: Record<string, string> = {}
+    for (const [key, header] of Object.entries(map)) {
+      const idx = headers.indexOf(header)
+      if (idx >= 0 && cells[idx]?.trim()) raw[key] = cells[idx].trim()
+    }
+    const errors = fields.filter((f) => f.required && !raw[f.key]).map((f) => `${f.label} is required`)
+    const value: Record<string, unknown> = { ...raw }
+    if (raw.value) value.value = Number(raw.value.replace(/[^\d.]/g, '')) || 0
+    if (raw.tags) value.tags = raw.tags.split(/[;,|]/).map((t) => t.trim()).filter(Boolean)
+    const dup = entity === 'prospects' && raw.email ? db.prospects.find((p) => p.email?.toLowerCase() === raw.email.toLowerCase()) : undefined
+    return { row: i + 1, status: errors.length ? 'invalid' : dup ? 'duplicate' : 'new', data: value, errors, warnings: [], duplicateOf: dup ? { id: dup.id, label: dup.name, row: null } : null, raw }
+  })
+  const counts = { new: rows.filter((r) => r.status === 'new').length, duplicate: rows.filter((r) => r.status === 'duplicate').length, invalid: rows.filter((r) => r.status === 'invalid').length }
+  const preview: ImportPreview = { entity, headers, mapping: map, suggestedMapping: suggested, fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required })), totalRows: rows.length, counts, rows: rows.slice(0, 200).map(({ raw: _raw, ...r }) => r) }
+  return { preview, rows }
+}
+
+const csvCell = (v: unknown) => {
+  const s = Array.isArray(v) ? v.join('; ') : v === null || v === undefined ? '' : String(v)
+  const safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+}
+
 // Prospects
 on('GET', '/prospects', ({ query }) => {
   const list = db.prospects.filter((p) => (!query.get('stage') || p.stage === query.get('stage')) && (!query.get('source') || p.source === query.get('source')) && matchesQ(query.get('q'), p.name, p.company, p.email))
-  return json(list.sort((a, b) => PROSPECT_STAGES.indexOf(a.stage) - PROSPECT_STAGES.indexOf(b.stage) || a.position - b.position).map(viewProspect))
+  const views = list.sort((a, b) => PROSPECT_STAGES.indexOf(a.stage) - PROSPECT_STAGES.indexOf(b.stage) || a.position - b.position).map(viewProspect)
+  return json(query.get('stale') === 'true' ? views.filter((v) => v.stale) : views)
+})
+on('GET', '/prospects/analytics', ({ query }) => json(pipelineAnalytics(Number(query.get('months') ?? 6))))
+on('GET', '/prospects/duplicates', () => json(duplicateGroups()))
+on('POST', '/prospects/:id/merge', ({ params, body }) => {
+  const target = db.prospects.find((x) => x.id === params[0])
+  const source = db.prospects.find((x) => x.id === body.sourceId)
+  if (!target || !source) return error(404, 'Prospect not found')
+  if (target.id === source.id) return error(400, 'Pick two different prospects to merge')
+  const fields = (body.fields ?? {}) as Record<string, 'target' | 'source'>
+  const t = target as unknown as Record<string, unknown>
+  const src = source as unknown as Record<string, unknown>
+  for (const f of MERGE_FIELDS) {
+    const empty = t[f] === null || t[f] === undefined || t[f] === '' || t[f] === 0
+    if (fields[f] === 'source' || (fields[f] !== 'target' && empty && src[f] !== null && src[f] !== undefined && src[f] !== '')) t[f] = src[f]
+  }
+  target.tags = [...new Set([...target.tags, ...source.tags])]
+  if (source.notes) target.notes = [target.notes, `— Merged from ${source.name}${source.company ? ` (${source.company})` : ''} —\n${source.notes}`].filter(Boolean).join('\n\n')
+  for (const a of db.activities) if (a.prospectId === source.id) a.prospectId = target.id
+  for (const f of db.followUps) if (f.prospectId === source.id) f.prospectId = target.id
+  for (const x of db.tasks) if (x.prospectId === source.id) x.prospectId = target.id
+  for (const x of db.projects) if (x.prospectId === source.id) x.prospectId = target.id
+  for (const x of db.docs) if (x.prospectId === source.id) x.prospectId = target.id
+  for (const x of db.invoices) if (x.prospectId === source.id) x.prospectId = target.id
+  db.prospects = db.prospects.filter((x) => x.id !== source.id)
+  logActivity(target.id, 'note', `Merged duplicate ${source.name}${source.company ? ` (${source.company})` : ''}`)
+  return json({
+    ...viewProspect(target),
+    activities: db.activities.filter((a) => a.prospectId === target.id).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
+    followUps: db.followUps.filter((f) => f.prospectId === target.id).map(viewFollowUp),
+    tasks: db.tasks.filter((x) => x.prospectId === target.id && !x.parentId).map(viewTask),
+    projects: db.projects.filter((x) => x.prospectId === target.id).map(viewProject),
+  })
 })
 on('POST', '/prospects', ({ body }) => {
   const stage = (body.stage as ProspectStage) ?? 'lead'
@@ -1474,6 +1709,131 @@ on('DELETE', '/views/:id', ({ params }) => {
 })
 
 const PUBLIC = new Set(['/health', '/auth/login', '/auth/register', '/auth/demo'])
+
+// Import / export
+on('GET', '/export/:entity', ({ params }) => {
+  const entity = params[0]
+  const rows =
+    entity === 'prospects'
+      ? [['Name', 'Company', 'Email', 'Stage', 'Value', 'Expected close date', 'Tags'], ...db.prospects.map((p) => [p.name, p.company, p.email, p.stage, p.value, p.expectedCloseDate ?? '', p.tags])]
+      : entity === 'tasks'
+        ? [['Title', 'Status', 'Priority', 'Due date'], ...db.tasks.filter((t) => !t.parentId).map((t) => [t.title, t.status, t.priority, t.dueDate ?? ''])]
+        : null
+  if (!rows) return error(400, 'Unknown export')
+  const body = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${entity}-${today()}.csv"` } })
+})
+on('POST', '/import/:entity/preview', ({ params, body }) => {
+  const entity = params[0]
+  if (entity !== 'prospects' && entity !== 'tasks') return error(400, 'Unknown import')
+  const { preview } = analyseImport(entity, String(body.csv ?? ''), body.mapping as Record<string, string> | undefined)
+  if (!preview.headers.length) return error(400, 'The file is empty')
+  return json(preview)
+})
+on('POST', '/import/:entity', ({ params, body }) => {
+  const entity = params[0]
+  if (entity !== 'prospects' && entity !== 'tasks') return error(400, 'Unknown import')
+  const { rows } = analyseImport(entity, String(body.csv ?? ''), body.mapping as Record<string, string> | undefined)
+  const mode = (body.duplicates as string) ?? 'skip'
+  let created = 0
+  let updated = 0
+  let skipped = 0
+  for (const r of rows) {
+    if (r.status === 'invalid') continue
+    if (entity === 'tasks') {
+      db.tasks.push({ id: newId('t'), title: String(r.data.title), description: null, status: 'todo', priority: 'medium', dueDate: (r.data.dueDate as string) ?? null, estimateMinutes: null, projectId: null, prospectId: null, parentId: null, tags: [], position: db.tasks.length, completedAt: null, createdAt: iso(), updatedAt: iso() })
+      created++
+      continue
+    }
+    const existing = r.duplicateOf?.id ? db.prospects.find((p) => p.id === r.duplicateOf!.id) : undefined
+    if (existing && mode === 'skip') {
+      skipped++
+      continue
+    }
+    if (existing && mode === 'update') {
+      Object.assign(existing, r.data, { updatedAt: iso() })
+      updated++
+      continue
+    }
+    db.prospects.push({ id: newId('p'), name: String(r.data.name), company: null, email: null, phone: null, website: null, source: 'other', stage: 'lead', value: 0, probability: 10, tags: [], notes: null, lastContactedAt: null, lostReason: null, position: db.prospects.length, createdAt: iso(), updatedAt: iso(), ...(r.data as Partial<ProspectRow>) })
+    created++
+  }
+  return json({ entity, created, updated, skipped, invalid: rows.filter((r) => r.status === 'invalid').length, errors: rows.filter((r) => r.status === 'invalid').map((r) => ({ row: r.row, message: r.errors.join('; ') })) })
+})
+
+// Templates
+const TEMPLATE_VARS = [
+  { name: 'prospect.name', description: 'Full name', example: 'Sarah Chen' },
+  { name: 'prospect.firstName', description: 'First name', example: 'Sarah' },
+  { name: 'prospect.company', description: 'Company', example: 'Acme Analytics' },
+  { name: 'prospect.value', description: 'Deal value (formatted)', example: '$18,000' },
+  { name: 'me.name', description: 'Your name', example: 'Alex Rivera' },
+  { name: 'me.firstName', description: 'Your first name', example: 'Alex' },
+  { name: 'today', description: "Today's date", example: 'December 16, 2026' },
+]
+const varsIn = (text: string) => [...new Set([...text.matchAll(/\{\{\s*([a-zA-Z][\w.]*)/g)].map((m) => m[1]))]
+on('GET', '/templates', () =>
+  json({
+    variables: TEMPLATE_VARS,
+    templates: db.docs.filter((d) => d.kind === 'template').map((d) => ({ id: d.id, title: d.title, tags: d.tags, excerpt: d.content.replace(/\s+/g, ' ').slice(0, 160), variables: varsIn(d.content), hasSubject: /^subject:/im.test(d.content), updatedAt: d.updatedAt })),
+  }),
+)
+on('POST', '/templates/render', ({ body }) => {
+  const doc = body.templateId ? db.docs.find((d) => d.id === body.templateId && d.kind === 'template') : undefined
+  if (body.templateId && !doc) return error(404, 'Template not found')
+  const content = doc?.content ?? String(body.content ?? '')
+  const p = body.prospectId ? db.prospects.find((x) => x.id === body.prospectId) : undefined
+  if (body.prospectId && !p) return error(404, 'Prospect not found')
+  const values: Record<string, string | null> = {
+    'prospect.name': p?.name ?? null,
+    'prospect.firstName': p?.name.split(' ')[0] ?? null,
+    'prospect.company': p?.company ?? null,
+    'prospect.value': p ? `$${p.value.toLocaleString('en-US')}` : null,
+    name: p?.name.split(' ')[0] ?? null,
+    'me.name': db.user.name,
+    'me.firstName': db.user.name.split(' ')[0],
+    today: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+  }
+  const missing: string[] = []
+  const text = content.replace(/\{\{\s*([a-zA-Z][\w.]*)\s*(?:\|\s*"([^"]*)")?\s*\}\}/g, (_m, name: string, fallback?: string) => {
+    const v = values[name]
+    if (v) return v
+    if (fallback !== undefined) return fallback
+    missing.push(name)
+    return `[${name}]`
+  })
+  const m = /^subject:\s*(.+)\n+/i.exec(text)
+  return json({ templateId: doc?.id ?? null, title: doc?.title ?? null, prospectId: p?.id ?? null, subject: m ? m[1].trim() : null, body: m ? text.slice(m[0].length) : text, variables: varsIn(content).map((n) => ({ name: n, value: values[n] ?? null, missing: !values[n] })), missing: [...new Set(missing)], unknown: [] })
+})
+
+on('POST', '/ai/proposals', async ({ body }) => {
+  await sleep(1200)
+  const p = db.prospects.find((x) => x.id === body.prospectId)
+  if (!p) return error(404, 'Prospect not found')
+  const items = [
+    { description: 'Discovery & strategy workshop', amount: 1500, hours: null },
+    { description: 'Design & build', amount: Math.max(2000, Math.round(p.value * 0.7)), hours: null },
+    { description: 'Launch support', amount: 950, hours: 10 },
+  ]
+  const total = items.reduce((n, i) => n + i.amount, 0)
+  const title = `${p.company ?? p.name} · project proposal`
+  const markdown = `# ${title}\n\nA phased plan to deliver ${body.brief ? String(body.brief) : 'the project'} with clear milestones [1].\n\n## Approach\n\nDiscovery, design sprints and a guided launch, the same structure as past fixed-scope work [2].\n\n## Investment\n\n| Item | Amount |\n|---|---:|\n${items.map((i) => `| ${i.description} | $${i.amount.toLocaleString('en-US')} |`).join('\n')}\n| **Total** | **$${total.toLocaleString('en-US')}** |\n\n## Next step\n\nReply to book a kickoff call.\n`
+  return json({
+    title,
+    summary: 'A phased plan with clear milestones [1].',
+    markdown,
+    sections: [{ heading: 'Approach', body: 'Discovery, design sprints and a guided launch [2].' }],
+    pricing: { items, total, currency: 'USD' },
+    timelineWeeks: 6,
+    assumptions: ['Two rounds of revisions per milestone'],
+    nextStep: 'Reply to book a kickoff call.',
+    sources: [
+      { ref: 1, title: 'Rate card 2026', source: 'doc/template', date: null },
+      { ref: 2, title: 'Acme discovery call notes', source: 'doc/meeting', date: null },
+    ],
+    warnings: Math.abs(total - p.value) / Math.max(1, p.value) > 0.25 ? [`The total ($${total.toLocaleString('en-US')}) differs from the deal value on record ($${p.value.toLocaleString('en-US')}).`] : [],
+  })
+})
 
 export async function mockFetch(input: string, init: RequestInit): Promise<Response> {
   const url = new URL(input, window.location.origin)

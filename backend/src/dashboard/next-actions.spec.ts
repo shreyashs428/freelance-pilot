@@ -79,4 +79,11 @@ describe('computeNextActions', () => {
     const items = computeNextActions(base({ unbilled: [{ projectId: null, projectName: null, prospectName: 'Acme', minutes: 90, amount: 50, oldestStartedAt: '2026-11-01T09:00:00Z' }] }));
     expect(items[0]).toMatchObject({ kind: 'bill_unbilled_time', title: 'Invoice 1h 30m on Acme', entity: null, href: '/invoices' });
   });
+
+  it('asks to update a passed close date, keeping one action per deal', () => {
+    const prospect = { id: 'p1', name: 'Noah', company: 'Brightpath', stage: 'proposal', value: 11000, lastContactedAt: '2026-12-10T00:00:00Z', createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z', hasPendingFollowUp: false };
+    const items = computeNextActions(base({ prospects: [{ ...prospect, expectedCloseDate: '2026-12-13' }, { ...prospect, id: 'p2', stage: 'won', expectedCloseDate: '2026-12-01' }, { ...prospect, id: 'p3', expectedCloseDate: '2026-12-16', lastContactedAt: '2026-12-15T00:00:00Z' }] }));
+    expect(items.map((i) => i.id)).toEqual(['update_close_date:p1']);
+    expect(items[0]).toMatchObject({ title: 'Update the close date for Noah (Brightpath)', reason: 'Expected to close 3 days ago and still in proposal; your forecast counts it this month.', score: 62 });
+  });
 });

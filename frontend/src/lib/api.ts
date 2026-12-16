@@ -72,6 +72,17 @@ import type {
   NotificationFeed,
   SavedView,
   ViewScope,
+  PipelineAnalytics,
+  DuplicateGroup,
+  MergeField,
+  MergeChoice,
+  ImportEntity,
+  ImportPreview,
+  ImportResult,
+  ImportDuplicateMode,
+  TemplateList,
+  RenderedTemplate,
+  GeneratedProposal,
 } from '@/types'
 
 export const API_BASE = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`
@@ -289,6 +300,30 @@ export const api = {
     reorder: (items: ReorderProspectItem[]) => post<OkResponse>('/prospects/reorder', { items }),
     activities: (id: ID) => get<Activity[]>(`/prospects/${enc(id)}/activities`),
     addActivity: (id: ID, body: ActivityInput) => post<Activity>(`/prospects/${enc(id)}/activities`, body),
+    analytics: (months = 6) => get<PipelineAnalytics>('/prospects/analytics', { query: { months } }),
+    duplicates: () => get<DuplicateGroup[]>('/prospects/duplicates'),
+    /** Moves the source's history into the target and deletes the source. */
+    merge: (targetId: ID, sourceId: ID, fields?: Partial<Record<MergeField, MergeChoice>>) =>
+      post<ProspectDetail>(`/prospects/${enc(targetId)}/merge`, { sourceId, ...(fields && Object.keys(fields).length ? { fields } : {}) }),
+  },
+
+  importExport: {
+    /** Downloads a CSV export; resolves with the file name and contents. */
+    exportCsv: async (entity: ImportEntity) => {
+      const res = await rawRequest('GET', `/export/${enc(entity)}`, { headers: { Accept: 'text/csv' } })
+      const disposition = res.headers.get('Content-Disposition') ?? ''
+      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `${entity}.csv`
+      return { filename, blob: await res.blob() }
+    },
+    preview: (entity: ImportEntity, csv: string, mapping?: Record<string, string>) =>
+      post<ImportPreview>(`/import/${enc(entity)}/preview`, { csv, ...(mapping ? { mapping } : {}) }),
+    commit: (entity: ImportEntity, csv: string, mapping: Record<string, string>, duplicates: ImportDuplicateMode) =>
+      post<ImportResult>(`/import/${enc(entity)}`, { csv, mapping, duplicates }),
+  },
+
+  templates: {
+    list: () => get<TemplateList>('/templates'),
+    render: (body: { templateId?: ID; content?: string; prospectId?: ID }) => post<RenderedTemplate>('/templates/render', body),
   },
 
   followUps: {
@@ -369,6 +404,7 @@ export const api = {
     breakdown: (taskId: ID, create = true) => post<BreakdownResult>(`/ai/tasks/${enc(taskId)}/breakdown`, { create }),
     draftEmail: (body: { prospectId: ID; purpose: EmailPurpose; notes?: string }) =>
       post<EmailDraft>('/ai/draft-email', body),
+    proposal: (body: { prospectId: ID; brief?: string }) => post<GeneratedProposal>('/ai/proposals', body),
     ragStats: () => get<RagStats>('/ai/rag/stats'),
     ragSearch: (body: RagSearchInput) => post<RagSearchResponse>('/ai/rag/search', body),
     ragReindex: () => post<unknown>('/ai/rag/reindex'),
